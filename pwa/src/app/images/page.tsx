@@ -14,6 +14,7 @@ import { ImageContextMenu } from '@/components/Reader/ImageContextMenu'
 import { LazySauceNaoModal } from '@/components/LazyDialogs'
 import { t } from '@/lib/i18n'
 import { api } from '@/lib/api'
+import { readerHref } from '@/lib/galleryRoutes'
 import { toast } from 'sonner'
 import { Heart } from 'lucide-react'
 import type { BrowseImage } from '@/lib/types'
@@ -167,9 +168,7 @@ function ImageBrowserInner() {
         return
       }
       if (img.source && img.source_id) {
-        router.push(
-          `/reader/${encodeURIComponent(img.source)}/${encodeURIComponent(img.source_id)}?page=${img.page_num}`,
-        )
+        router.push(readerHref(img.source, img.source_id, img.page_num))
       }
     },
     [favoritedFilter, sourceFilter, categoryFilter, images, router],

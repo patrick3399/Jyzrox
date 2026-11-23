@@ -170,4 +170,25 @@ describe('favourites reader keeps the /images filters', () => {
     expect(target.searchParams.get('category')).toBe('Cosplay')
     expect(target.searchParams.get('source')).toBe('ehentai')
   })
+
+  // Regression: a downloaded Pixiv image opened `/reader/pixiv/<id>`, the
+  // remote-artwork reader, which streams from Pixiv and failed once the
+  // Pixiv credential was revoked even though the page was on disk.
+  it('clicking a local Pixiv image outside favourites opens the gallery reader, not the remote one', async () => {
+    search = 'favorited=false'
+    const original = { source: browseImage.source, source_id: browseImage.source_id }
+    browseImage.source = 'pixiv'
+    browseImage.source_id = '102925269'
+    try {
+      render(<ImageBrowserPage />)
+
+      const cell = await screen.findByTestId('cell-5')
+      fireEvent.click(cell.querySelector('button') as HTMLButtonElement)
+
+      await waitFor(() => expect(push).toHaveBeenCalledTimes(1))
+      expect(push).toHaveBeenCalledWith('/reader/gallery/pixiv/102925269?page=3')
+    } finally {
+      Object.assign(browseImage, original)
+    }
+  })
 })

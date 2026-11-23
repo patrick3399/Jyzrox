@@ -13,6 +13,8 @@
  *   readerHref         — no page argument produces path without suffix
  *   readerHref         — page > 0 appends ?page= suffix
  *   readerHref         — page = 0 is falsy, no suffix appended
+ *   readerHref         — special characters in args are encoded
+ *   readerHref         — local Pixiv galleries never use the remote-artwork reader
  */
 
 import { describe, it, expect } from 'vitest'
@@ -63,15 +65,33 @@ describe('galleryHref', () => {
 
 describe('readerHref', () => {
   it('test_readerHref_noPage_producesPathWithoutSuffix', () => {
-    expect(readerHref('pixiv', '123')).toBe('/reader/pixiv/123')
+    expect(readerHref('ehentai', '123')).toBe('/reader/ehentai/123')
   })
 
   it('test_readerHref_pageGreaterThanZero_appendsPageSuffix', () => {
-    expect(readerHref('pixiv', '123', 5)).toBe('/reader/pixiv/123?page=5')
+    expect(readerHref('ehentai', '123', 5)).toBe('/reader/ehentai/123?page=5')
   })
 
   it('test_readerHref_pageZero_isFalsyNoSuffix', () => {
-    expect(readerHref('pixiv', '123', 0)).toBe('/reader/pixiv/123')
+    expect(readerHref('ehentai', '123', 0)).toBe('/reader/ehentai/123')
+  })
+
+  it('test_readerHref_specialChars_encodesSourceAndSourceId', () => {
+    expect(readerHref('e-hentai', 'g/1234/abcdef')).toBe('/reader/e-hentai/g%2F1234%2Fabcdef')
+  })
+
+  // `/reader/pixiv/[id]` is the remote-artwork reader: it fetches pages from
+  // Pixiv and needs a working credential. A downloaded Pixiv gallery with a
+  // numeric illust ID landed there and stopped opening once the credential
+  // was revoked, even though its pages were on disk.
+  it('test_readerHref_localPixivNumericId_doesNotRouteToRemoteArtworkReader', () => {
+    const href = readerHref('pixiv', '102925269')
+    expect(href.startsWith('/reader/pixiv/')).toBe(false)
+    expect(href).toBe('/reader/gallery/pixiv/102925269')
+  })
+
+  it('test_readerHref_localPixivNumericIdWithPage_keepsPageOnGalleryReader', () => {
+    expect(readerHref('pixiv', '102925269', 3)).toBe('/reader/gallery/pixiv/102925269?page=3')
   })
 
   it('routes Pixiv author collections around the numeric artwork reader', () => {
