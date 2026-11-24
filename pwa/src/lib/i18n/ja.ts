@@ -1064,6 +1064,7 @@ const ja: Record<string, string> = {
   'reader.imageCopied': '画像をコピーしました',
   'reader.copyImageFailed': '画像をコピーできませんでした',
   'reader.shareImage': '画像を共有',
+  'reader.shareImageFailed': '画像を共有できませんでした',
   'reader.viewGallery': 'ギャラリーを表示',
   'reader.hideImage': '画像を除外',
   'reader.hideImageConfirm': 'この画像を除外しますか？削除され、再インポート時にブロックされます。',

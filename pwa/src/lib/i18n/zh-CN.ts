@@ -1137,6 +1137,7 @@ const zhCN: Record<string, string> = {
   'reader.imageCopied': '已复制图片',
   'reader.copyImageFailed': '无法复制图片',
   'reader.shareImage': '分享图片',
+  'reader.shareImageFailed': '无法分享图片',
   'reader.viewGallery': '查看图库',
   'reader.hideImage': '排除图片',
   'reader.hideImageConfirm': '排除此图片？它将被删除并在重新导入时被屏蔽。',

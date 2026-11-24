@@ -17,7 +17,7 @@ import {
 import { toast } from 'sonner'
 import { t } from '@/lib/i18n'
 import { copyImage } from '@/lib/clipboard'
-import { useImageSave } from '@/hooks/useImageSave'
+import { useImageFileActions } from '@/hooks/useImageFileActions'
 
 interface ImageContextMenuProps {
   open: boolean
@@ -105,10 +105,12 @@ export function ImageContextMenu({
     }
   }, [open])
 
-  // 1. Save Image — on iOS via the share sheet (see hooks/useImageSave).
-  const saveImage = useImageSave(open, imageUrl, imageName || 'image')
+  // Save and Share hand over the image file (see hooks/useImageFileActions).
+  const fileActions = useImageFileActions(open, imageUrl, imageName || 'image')
+
+  // 1. Save Image — on iOS via the share sheet.
   const handleSave = () => {
-    saveImage()
+    fileActions.save()
     onClose()
   }
 
@@ -123,15 +125,9 @@ export function ImageContextMenu({
     )
   }
 
-  // 3. Share — use Web Share API
-  const handleShare = async () => {
-    if (navigator.share) {
-      try {
-        await navigator.share({ url: imageUrl })
-      } catch {
-        // User cancelled or share failed
-      }
-    }
+  // 3. Share — the file itself: media URLs need this instance's login.
+  const handleShare = () => {
+    fileActions.share()
     onClose()
   }
 
@@ -141,7 +137,7 @@ export function ImageContextMenu({
   const MENU_WIDTH = 200
   const ITEM_HEIGHT = 48
   const SEPARATOR_HEIGHT = 1
-  const hasShare = typeof navigator !== 'undefined' && !!navigator.share
+  const hasShare = fileActions.canShare
   const baseItems =
     (hasShare ? 3 : 2) +
     (onSelect ? 1 : 0) +

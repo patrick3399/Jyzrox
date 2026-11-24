@@ -1314,6 +1314,7 @@ const ko: Record<string, string> = {
   'reader.imageCopied': '이미지를 복사했습니다',
   'reader.copyImageFailed': '이미지를 복사하지 못했습니다',
   'reader.shareImage': '이미지 공유',
+  'reader.shareImageFailed': '이미지를 공유하지 못했습니다',
   'reader.viewGallery': '갤러리 보기',
   'reader.hideImage': '이미지 제외',
   'reader.hideImageConfirm': '이 이미지를 제외하시겠습니까? 삭제되며 재가져오기 시 차단됩니다.',

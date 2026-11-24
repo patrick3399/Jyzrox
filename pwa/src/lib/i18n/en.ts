@@ -1919,6 +1919,7 @@ const en: Record<string, string> = {
   'reader.imageCopied': 'Image copied',
   'reader.copyImageFailed': "Couldn't copy image",
   'reader.shareImage': 'Share Image',
+  'reader.shareImageFailed': "Couldn't share image",
   'reader.hideImage': 'Exclude Image',
   'reader.hideImageConfirm': 'Exclude this image? It will be deleted and blocked from re-imports.',
   'reader.imageHidden': 'Image excluded',

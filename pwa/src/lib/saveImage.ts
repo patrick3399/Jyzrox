@@ -1,23 +1,37 @@
 /**
- * Saving an image to the device.
+ * Saving and sharing an image file.
  *
- * Desktop/Android: an <a download> click.
+ * Save, desktop/Android: an <a download> click.
  *
- * iOS: an <a download> click in a home-screen (standalone) PWA opens WebKit's
- * download preview full-screen, with no browser chrome and no way back to the
- * app — only "Preview" and "More…". The share sheet is the iOS way to save an
- * image ("Save Image" puts it in Photos) and returns to the app when closed.
+ * Save, iOS: an <a download> click in a home-screen (standalone) PWA opens
+ * WebKit's download preview full-screen, with no browser chrome and no way
+ * back to the app — only "Preview" and "More…". The share sheet is the iOS
+ * way to save an image ("Save Image" puts it in Photos) and returns to the app
+ * when closed.
  *
- * navigator.share() needs the tap's user activation, and awaiting a download
- * first spends it. So the caller prepares the file before the tap (the image
- * menu does so when it opens) and shares it synchronously inside the tap.
+ * Share: always the file, never the URL. Every media URL needs this
+ * instance's login cookie, so a shared link opens as a 401 for anyone else.
+ *
+ * Apple WebKit honours navigator.share() only inside the tap, and awaiting a
+ * download first spends it. There the caller prepares the file before the tap
+ * (the image menu does so when it opens) and shares it synchronously.
  */
 
-import { isIOS } from '@/lib/platform'
+import { isAppleWebKit, isIOS } from '@/lib/platform'
+
+/** Whether this browser can share files (not just URLs). */
+export function canShareFiles(): boolean {
+  return typeof navigator !== 'undefined' && typeof navigator.canShare === 'function'
+}
 
 /** Whether saving goes through the share sheet instead of a download. */
 export function savesViaShareSheet(): boolean {
-  return isIOS() && typeof navigator.canShare === 'function'
+  return isIOS() && canShareFiles()
+}
+
+/** Whether the file must be in hand before the tap for sharing to work. */
+export function sharingNeedsPreparedFile(): boolean {
+  return isAppleWebKit() && canShareFiles()
 }
 
 const EXTENSIONS: Record<string, string> = {

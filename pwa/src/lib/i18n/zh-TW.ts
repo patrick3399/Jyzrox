@@ -1121,6 +1121,7 @@ const zhTW: Record<string, string> = {
   'reader.imageCopied': '已複製圖片',
   'reader.copyImageFailed': '無法複製圖片',
   'reader.shareImage': '分享圖片',
+  'reader.shareImageFailed': '無法分享圖片',
   'reader.viewGallery': '查看圖庫',
   'reader.hideImage': '排除圖片',
   'reader.hideImageConfirm': '排除此圖片？它將被刪除並在重新匯入時被封鎖。',
