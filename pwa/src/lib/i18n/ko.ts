@@ -1309,6 +1309,7 @@ const ko: Record<string, string> = {
   'reader.preparingReader': '리더 준비 중...',
   'reader.loadingTooLong': '로딩이 예상보다 오래 걸리고 있습니다...',
   'reader.saveImage': '이미지 저장',
+  'reader.saveImageFailed': '이미지를 저장하지 못했습니다',
   'reader.copyImage': '이미지 복사',
   'reader.imageCopied': '이미지를 복사했습니다',
   'reader.copyImageFailed': '이미지를 복사하지 못했습니다',

@@ -1914,6 +1914,7 @@ const en: Record<string, string> = {
   'common.removeTag': 'Remove tag {tag}',
   'reader.viewGallery': 'View Gallery',
   'reader.saveImage': 'Save Image',
+  'reader.saveImageFailed': "Couldn't save image",
   'reader.copyImage': 'Copy Image',
   'reader.imageCopied': 'Image copied',
   'reader.copyImageFailed': "Couldn't copy image",

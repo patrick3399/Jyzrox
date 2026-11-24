@@ -1132,6 +1132,7 @@ const zhCN: Record<string, string> = {
   'reader.toggleControls': '切换控制栏',
   'reader.videoSeek': '跳转',
   'reader.saveImage': '保存图片',
+  'reader.saveImageFailed': '无法保存图片',
   'reader.copyImage': '复制图片',
   'reader.imageCopied': '已复制图片',
   'reader.copyImageFailed': '无法复制图片',

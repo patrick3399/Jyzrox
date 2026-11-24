@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from 'react'
 import { usePathname } from 'next/navigation'
 import { ArrowUp } from 'lucide-react'
 import { t } from '@/lib/i18n'
+import { isIOS } from '@/lib/platform'
 
 // Grace period for the smooth scroll to run before we snap to the top. Long
 // enough that a normal smooth animation completes on its own, short enough that
@@ -12,13 +13,6 @@ const SCROLL_TOP_SETTLE_MS = 450
 
 function getScrollRoot(): HTMLElement | null {
   return document.querySelector<HTMLElement>('[data-scroll-root="true"]')
-}
-
-function isIOS() {
-  return (
-    /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
-  )
 }
 
 export function FloatingActions() {

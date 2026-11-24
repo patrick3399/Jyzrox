@@ -1059,6 +1059,7 @@ const ja: Record<string, string> = {
   'reader.preparingReader': 'リーダーを準備中...',
   'reader.loadingTooLong': '読み込みに予想以上の時間がかかっています...',
   'reader.saveImage': '画像を保存',
+  'reader.saveImageFailed': '画像を保存できませんでした',
   'reader.copyImage': '画像をコピー',
   'reader.imageCopied': '画像をコピーしました',
   'reader.copyImageFailed': '画像をコピーできませんでした',

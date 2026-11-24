@@ -17,6 +17,7 @@ import {
 import { toast } from 'sonner'
 import { t } from '@/lib/i18n'
 import { copyImage } from '@/lib/clipboard'
+import { useImageSave } from '@/hooks/useImageSave'
 
 interface ImageContextMenuProps {
   open: boolean
@@ -104,12 +105,10 @@ export function ImageContextMenu({
     }
   }, [open])
 
-  // 1. Save Image — download the image
+  // 1. Save Image — on iOS via the share sheet (see hooks/useImageSave).
+  const saveImage = useImageSave(open, imageUrl, imageName || 'image')
   const handleSave = () => {
-    const a = document.createElement('a')
-    a.href = imageUrl
-    a.download = imageName || 'image'
-    a.click()
+    saveImage()
     onClose()
   }
 

@@ -1116,6 +1116,7 @@ const zhTW: Record<string, string> = {
   'reader.viewModeWebtoon': '條漫',
   'reader.viewModeDouble': '雙頁',
   'reader.saveImage': '儲存圖片',
+  'reader.saveImageFailed': '無法儲存圖片',
   'reader.copyImage': '複製圖片',
   'reader.imageCopied': '已複製圖片',
   'reader.copyImageFailed': '無法複製圖片',
