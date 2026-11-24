@@ -8,6 +8,7 @@ import { inputClass } from '@/components/settings/SettingsShared'
 import { formatDate, t } from '@/lib/i18n'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { toast } from 'sonner'
+import { copyTextWithToast } from '@/lib/clipboard'
 import { api } from '@/lib/api'
 import { Copy } from 'lucide-react'
 import type { ApiTokenInfo } from '@/lib/types'
@@ -183,10 +184,9 @@ export default function ApiTokensSettingsPage() {
                                 variant="ghost"
                                 size="icon-sm"
                                 className="shrink-0"
-                                onClick={() => {
-                                  navigator.clipboard.writeText(tk.token!)
-                                  toast.success(t('settings.copied'))
-                                }}
+                                onClick={() =>
+                                  void copyTextWithToast(tk.token ?? '', t('settings.copied'))
+                                }
 
                                 title={t('common.copy')}
                               >
@@ -256,12 +256,12 @@ export default function ApiTokensSettingsPage() {
               variant="ghost"
               size="icon-sm"
               className="shrink-0 hover:text-vault-accent"
-              onClick={() => {
-                navigator.clipboard.writeText(
+              onClick={() =>
+                void copyTextWithToast(
                   `${window.location.origin}/api/rss/recent?token=YOUR_TOKEN`,
+                  t('rss.copied'),
                 )
-                toast.success(t('rss.copied'))
-              }}
+              }
 
               title={t('rss.copyUrl')}
             >

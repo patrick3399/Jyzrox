@@ -1650,6 +1650,7 @@ const en: Record<string, string> = {
   'common.retry': 'Try again',
   'common.error': 'Error',
   'common.copy': 'Copy',
+  'common.copyFailed': "Couldn't copy to clipboard",
   'common.remove': 'Remove',
   'common.delete': 'Delete',
   'common.more': 'More',
@@ -1914,6 +1915,8 @@ const en: Record<string, string> = {
   'reader.viewGallery': 'View Gallery',
   'reader.saveImage': 'Save Image',
   'reader.copyImage': 'Copy Image',
+  'reader.imageCopied': 'Image copied',
+  'reader.copyImageFailed': "Couldn't copy image",
   'reader.shareImage': 'Share Image',
   'reader.hideImage': 'Exclude Image',
   'reader.hideImageConfirm': 'Exclude this image? It will be deleted and blocked from re-imports.',
@@ -2619,6 +2622,8 @@ const en: Record<string, string> = {
   'tags.total': '{count} tag|{count} tags',
   'library.share': 'Share',
   'library.shareCopied': 'Share link copied (expires in 7 days, R18 filtered)',
+  'library.shareCopyFailed':
+    "Couldn't copy automatically. Copy the share link (expires in 7 days):",
   'library.accessUserIds': 'User IDs to grant read access (comma separated)',
   'library.privateVisibilityConfirm':
     'Use private visibility? Choose Cancel for public visibility.',

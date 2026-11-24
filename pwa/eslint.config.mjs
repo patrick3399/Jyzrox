@@ -54,4 +54,23 @@ export default [
       ],
     },
   },
+  {
+    // iOS Safari rejects a clipboard write that starts after an await (the
+    // tap is over) and accepts only PNG images; a bare writeText() call also
+    // tends to toast "copied" without awaiting the result. lib/clipboard.ts
+    // starts the write inside the tap and reports the real outcome.
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/lib/clipboard.ts', 'src/__tests__/**', 'src/**/*.test.{ts,tsx}'],
+    rules: {
+      'no-restricted-properties': [
+        'error',
+        {
+          object: 'navigator',
+          property: 'clipboard',
+          message:
+            "Use copyText / copyTextWithToast / copyImage from '@/lib/clipboard': iOS rejects writes that start after an await and accepts only PNG images.",
+        },
+      ],
+    },
+  },
 ]

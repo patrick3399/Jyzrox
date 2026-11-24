@@ -9,8 +9,9 @@
  * stays short on phones.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, within, waitFor } from '@testing-library/react'
+import { toast } from 'sonner'
 import type { Gallery } from '@/lib/types'
 
 const h = vi.hoisted(() => ({
@@ -21,6 +22,7 @@ const h = vi.hoisted(() => ({
   push: vi.fn(),
   trigger: vi.fn(),
   mutateGallery: vi.fn(),
+  createShare: vi.fn(),
 }))
 
 vi.mock('next/navigation', () => ({
@@ -75,7 +77,10 @@ vi.mock('@/lib/api', () => ({
         new Proxy(
           {},
           {
-            get: () => vi.fn().mockResolvedValue({ tags: [], items: [], images: [], excluded: [] }),
+            get: (_target, prop) =>
+              prop === 'createShare'
+                ? h.createShare
+                : vi.fn().mockResolvedValue({ tags: [], items: [], images: [], excluded: [] }),
           },
         ),
     },
@@ -262,5 +267,87 @@ describe('gallery detail page header actions', () => {
     await waitFor(() => expect(h.trigger).toHaveBeenCalledWith({ in_reading_list: true }))
     await Promise.resolve()
     expect(h.mutateGallery.mock.calls.filter((args) => args.length > 0)).toEqual([])
+  })
+})
+
+// Regression: Share awaited the share-link API before writing the URL to the
+// clipboard. On iOS the tap was over by then, WebKit rejected the write, and
+// the link was created but never reached the user.
+describe('gallery detail page share link copy', () => {
+  class FakeClipboardItem {
+    constructor(readonly items: Record<string, Blob | Promise<Blob>>) {}
+    get types() {
+      return Object.keys(this.items)
+    }
+  }
+  const write = vi.fn()
+
+  beforeEach(() => {
+    h.role = 'member'
+    h.createShare.mockReset()
+    write.mockReset()
+    vi.mocked(toast.success).mockClear()
+    vi.mocked(toast.error).mockClear()
+    vi.stubGlobal('ClipboardItem', FakeClipboardItem)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { write, writeText: vi.fn() },
+    })
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  function tapShare() {
+    const sheet = openMoreSheet()
+    fireEvent.click(within(sheet).getByText('Share'))
+  }
+
+  it('share_starts_clipboard_write_inside_the_tap_before_the_share_api_answers', async () => {
+    let answer!: (value: { url: string }) => void
+    h.createShare.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    write.mockImplementation(async (items: FakeClipboardItem[]) => {
+      await Promise.all(items.flatMap((item) => Object.values(item.items)))
+    })
+    render(<GalleryDetailPage />)
+
+    tapShare()
+
+    expect(h.createShare).toHaveBeenCalledWith(7, 168, true)
+    expect(write).toHaveBeenCalledTimes(1)
+    const [items] = write.mock.calls[0] as [FakeClipboardItem[]]
+    expect(items[0].types).toEqual(['text/plain'])
+
+    answer({ url: '/s/abc' })
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    const blob = await items[0].items['text/plain']
+    expect(await blob.text()).toBe(`${window.location.origin}/s/abc`)
+  })
+
+  it('share_offers_the_link_for_manual_copy_when_the_clipboard_write_fails', async () => {
+    h.createShare.mockResolvedValue({ url: '/s/abc' })
+    write.mockRejectedValue(new DOMException('not allowed', 'NotAllowedError'))
+    const prompt = vi.spyOn(window, 'prompt').mockReturnValue(null)
+    render(<GalleryDetailPage />)
+
+    tapShare()
+
+    await waitFor(() => expect(prompt).toHaveBeenCalled())
+    expect(prompt.mock.calls[0][1]).toBe(`${window.location.origin}/s/abc`)
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('share_reports_the_api_error_when_the_link_cannot_be_created', async () => {
+    h.createShare.mockRejectedValue(new Error('forbidden'))
+    write.mockRejectedValue(new DOMException('not allowed', 'NotAllowedError'))
+    const prompt = vi.spyOn(window, 'prompt').mockReturnValue(null)
+    render(<GalleryDetailPage />)
+
+    tapShare()
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('forbidden'))
+    expect(prompt).not.toHaveBeenCalled()
   })
 })

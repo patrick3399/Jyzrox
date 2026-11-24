@@ -14,7 +14,9 @@ import {
   SquareCheck,
   type LucideIcon,
 } from 'lucide-react'
+import { toast } from 'sonner'
 import { t } from '@/lib/i18n'
+import { copyImage } from '@/lib/clipboard'
 
 interface ImageContextMenuProps {
   open: boolean
@@ -111,17 +113,15 @@ export function ImageContextMenu({
     onClose()
   }
 
-  // 2. Copy Image — use clipboard API
-  const handleCopy = async () => {
-    try {
-      const response = await fetch(imageUrl)
-      const blob = await response.blob()
-      await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })])
-    } catch {
-      // Fallback: copy URL instead
-      await navigator.clipboard.writeText(imageUrl)
-    }
+  // 2. Copy Image — the write must start inside this tap (iOS), so no await
+  // before copyImage(); see lib/clipboard.ts.
+  const handleCopy = () => {
+    const copied = copyImage(imageUrl)
     onClose()
+    copied.then(
+      () => toast.success(t('reader.imageCopied')),
+      () => toast.error(t('reader.copyImageFailed')),
+    )
   }
 
   // 3. Share — use Web Share API

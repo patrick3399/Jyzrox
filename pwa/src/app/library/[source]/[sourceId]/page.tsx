@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { toast } from 'sonner'
+import { copyText } from '@/lib/clipboard'
 import useSWR from 'swr'
 import { useLibraryGallery, useInfiniteGalleryImages, useUpdateGallery } from '@/hooks/useGalleries'
 import { useCategoryRegistry } from '@/hooks/useCategoryRegistry'
@@ -586,13 +587,26 @@ function GalleryDetailPageInner() {
 
   const handleShare = async () => {
     if (!gallery) return
+    // Start the clipboard write inside this tap with the link still pending:
+    // iOS rejects a write that starts after the API call returns.
+    const link = api.galleryManagement
+      .createShare(gallery.id, 168, true)
+      .then((result) => `${window.location.origin}${result.url}`)
+    const copied = copyText(link)
+    let absolute: string
     try {
-      const result = await api.galleryManagement.createShare(gallery.id, 168, true)
-      const absolute = `${window.location.origin}${result.url}`
-      await navigator.clipboard.writeText(absolute)
-      toast.success(t('library.shareCopied'))
+      absolute = await link
     } catch (error) {
+      copied.catch(() => {})
       toast.error(error instanceof Error ? error.message : String(error))
+      return
+    }
+    try {
+      await copied
+      toast.success(t('library.shareCopied'))
+    } catch {
+      // The link exists now; hand it over for a manual copy instead of losing it.
+      window.prompt(t('library.shareCopyFailed'), absolute)
     }
   }
 

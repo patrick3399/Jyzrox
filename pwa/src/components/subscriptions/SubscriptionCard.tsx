@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { copyTextWithToast } from '@/lib/clipboard'
 import { useSWRConfig } from 'swr'
 import { t } from '@/lib/i18n'
 import { Button } from '@/components/ui/button'
@@ -701,12 +702,12 @@ export function SubscriptionCard({
             {t('subscriptions.url')}
           </a>
           <button
-            onClick={() => {
-              navigator.clipboard.writeText(
+            onClick={() =>
+              void copyTextWithToast(
                 `${window.location.origin}/api/rss/subscriptions/${sub.id}?token=YOUR_API_TOKEN`,
+                t('rss.copied'),
               )
-              toast.success(t('rss.copied'))
-            }}
+            }
             className="flex items-center gap-1.5 rounded px-2 py-1.5 text-vault-text-muted transition-colors hover:bg-vault-card hover:text-orange-400"
           >
             <Rss size={13} />
