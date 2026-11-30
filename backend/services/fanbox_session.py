@@ -147,9 +147,20 @@ async def _mint() -> FanboxSession | None:
     if not phpsessid:
         return None
     key = ec.generate_private_key(ec.SECP256R1())
-    async with browser_client(follow_redirects=True, timeout=45) as client:
+    # Follow the auth/start -> pixiv OAuth -> callback chain by hand: curl_cffi
+    # does not re-attach the .pixiv.net PHPSESSID across auto-followed
+    # cross-subdomain hops, so the OAuth authorize would miss the login and
+    # bounce to select_account, yielding an unauthenticated guest session.
+    async with browser_client(follow_redirects=False, timeout=45) as client:
         client.cookies.set("PHPSESSID", phpsessid, domain=".pixiv.net", path="/")
-        await client.get(f"{FANBOX_ORIGIN}/auth/start", headers=browser_headers("document", site="none"))
+        url = f"{FANBOX_ORIGIN}/auth/start"
+        for _ in range(10):
+            resp = await client.get(url, headers=browser_headers("document", site="none"))
+            location = resp.headers.get("location")
+            if not location:
+                break
+            host = url.split("/")[2]
+            url = location if location.startswith("http") else f"https://{host}{location}"
         sessid = client.cookies.get("FANBOXSESSID")
         csrf, uid = await _fetch_meta(client)
         if not sessid or not uid:
