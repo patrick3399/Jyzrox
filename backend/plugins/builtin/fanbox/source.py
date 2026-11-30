@@ -81,6 +81,20 @@ def _api_headers() -> dict[str, str]:
 
 
 _THROTTLE_STATUSES = frozenset({429, 503})
+# A JSON 403 carrying one of these is about the session, not the post: Fanbox
+# wants the browser's proof-of-possession key to sign a challenge first, and it
+# answers every post that way (free ones included) until that happens.
+_POP_ERRORS = frozenset({"pop_signature_required", "pop_key_registration_required"})
+
+
+def _api_error(response) -> str | None:
+    """The ``error`` code of a JSON API response, if it carries one."""
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    error = body.get("error") if isinstance(body, dict) else None
+    return error if isinstance(error, str) else None
 
 
 def _halt_for(response) -> str | None:
@@ -92,7 +106,19 @@ def _halt_for(response) -> str | None:
         return "rate_limited"  # Cloudflare / access challenge page, not a plan restriction
     if response.status_code == 401:
         return "auth"
+    if response.status_code == 403 and _api_error(response) in _POP_ERRORS:
+        return "auth"
     return None
+
+
+def _halt_error(response, prefix: str) -> str:
+    error = _api_error(response) if "json" in (response.headers.get("content-type") or "").lower() else None
+    if error in _POP_ERRORS:
+        return (
+            f"{prefix} {response.status_code} {error}: Fanbox requires browser proof-of-possession "
+            "verification for this session"
+        )
+    return f"{prefix} {response.status_code}"
 
 
 def _retry_after(response) -> int | None:
@@ -380,7 +406,7 @@ class FanboxSourcePlugin(SourcePlugin):
                         status="failed",
                         downloaded=0,
                         total=0,
-                        error=f"Fanbox {response.status_code}",
+                        error=_halt_error(response, "Fanbox"),
                         halt=halt,
                         retry_after=_retry_after(response),
                     )
@@ -441,7 +467,7 @@ class FanboxSourcePlugin(SourcePlugin):
                             downloaded=downloaded,
                             total=len(urls),
                             failed_pages=failed,
-                            error=f"Fanbox media {media.status_code}",
+                            error=_halt_error(media, "Fanbox media"),
                             halt=halt,
                             retry_after=_retry_after(media),
                         )

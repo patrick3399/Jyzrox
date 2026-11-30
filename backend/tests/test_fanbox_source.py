@@ -364,6 +364,28 @@ async def test_fanbox_403_html_challenge_is_rate_limited_but_403_json_stays_inac
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("error", ["pop_signature_required", "pop_key_registration_required"])
+async def test_fanbox_403_pop_verification_returns_auth_halt_not_skipped_inaccessible(monkeypatch, tmp_path, error):
+    # Fanbox answers a session that still needs browser proof-of-possession with
+    # a JSON 403 on every post, free ones included. Reading it as "no access"
+    # finished each job done with zero files and the subscription moved past them.
+    class _C(_Client):
+        async def get(self, url, **kwargs):
+            return _Response(
+                status_code=403,
+                payload={"error": error, "body": {"redirectTo": "https://www.fanbox.cc/pop?mode=verify"}},
+                headers={"content-type": "application/json; charset=utf-8"},
+            )
+
+    monkeypatch.setattr("plugins.builtin.fanbox.source.httpx.AsyncClient", _C)
+    options = {"diagnostic_ctx": {}}
+    r = await FanboxSourcePlugin().download("https://www.fanbox.cc/@a/posts/42", tmp_path, options=options)
+    assert (r.status, r.halt) == ("failed", "auth")
+    assert error in (r.error or "")
+    assert options["diagnostic_ctx"]["source_summary"]["skipped_inaccessible"] == 0
+
+
+@pytest.mark.asyncio
 async def test_fanbox_401_returns_auth_halt_instead_of_done_with_zero_files(monkeypatch, tmp_path):
     monkeypatch.setattr("plugins.builtin.fanbox.source.httpx.AsyncClient", _status_client(401))
     r = await FanboxSourcePlugin().download("https://www.fanbox.cc/@a/posts/42", tmp_path, options={})
