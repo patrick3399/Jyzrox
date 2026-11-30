@@ -261,17 +261,20 @@ class FanboxSourcePlugin(SourcePlugin):
             raise ValueError("Fanbox subscription requires a creator URL")
         works: list[NewWork] = []
         latest_id: str | None = None
-        async with browser_client(cookies=_cookies(credentials), follow_redirects=True, timeout=45) as client:
-            response = await client.get(
-                "https://api.fanbox.cc/post.paginateCreator",
-                params={"creatorId": creator_id},
-                headers=_api_headers(),
+        from services.fanbox_session import api_get, resolve_cookies_and_session
+
+        cookies, session, auth_required = await resolve_cookies_and_session(credentials)
+        if auth_required:
+            raise ValueError("Fanbox login required: configure a pixiv PHPSESSID")
+        async with browser_client(cookies=cookies, follow_redirects=True, timeout=45) as client:
+            response = await api_get(
+                client, session, "https://api.fanbox.cc/post.paginateCreator", params={"creatorId": creator_id}
             )
             response.raise_for_status()
             pages = _api_list(response.json().get("body"), "pageUrls", "post.paginateCreator")
             reached_boundary = False
             for page_url in pages:
-                response = await client.get(str(page_url), headers=_api_headers())
+                response = await api_get(client, session, str(page_url))
                 response.raise_for_status()
                 posts = _api_list(response.json().get("body"), "posts", "post.listCreator")
                 for item in posts:
@@ -322,8 +325,12 @@ class FanboxSourcePlugin(SourcePlugin):
         # public/free content only. Avoid enqueueing a noisy job for every paid
         # post merely to discover that the account has no entitlement.
         selection_policy = policy
-        if not credentials and policy.content != "free_only":
-            selection_policy = policy.model_copy(update={"content": "free_only"})
+        if policy.content != "free_only":
+            from services.credential import get_credential
+
+            has_auth = bool(_cookies(credentials)) or bool(await get_credential("pixiv_web"))
+            if not has_auth:
+                selection_policy = policy.model_copy(update={"content": "free_only"})
         works, latest_id = await self.discover_posts(url, last_known, selection_policy, credentials)
         return DiscoveredWorks(
             works=works,
@@ -395,11 +402,20 @@ class FanboxSourcePlugin(SourcePlugin):
         if isinstance(diagnostic, dict):
             diagnostic["source_summary"] = summary
 
-        async with browser_client(cookies=_cookies(credentials), follow_redirects=True, timeout=45) as client:
+        from services.fanbox_session import api_get, resolve_cookies_and_session
+
+        cookies, session, auth_required = await resolve_cookies_and_session(credentials)
+        if auth_required:
+            return DownloadResult(
+                status="failed",
+                downloaded=0,
+                total=0,
+                error="Fanbox login required: configure a pixiv PHPSESSID",
+                halt="auth",
+            )
+        async with browser_client(cookies=cookies, follow_redirects=True, timeout=45) as client:
             try:
-                response = await client.get(
-                    "https://api.fanbox.cc/post.info", params={"postId": post_id}, headers=_api_headers()
-                )
+                response = await api_get(client, session, "https://api.fanbox.cc/post.info", params={"postId": post_id})
                 halt = _halt_for(response)
                 if halt:
                     return DownloadResult(

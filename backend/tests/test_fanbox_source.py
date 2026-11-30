@@ -11,6 +11,18 @@ from plugins.builtin.fanbox.policy import FanboxDownloadPolicy, fanbox_policy_fr
 from plugins.builtin.fanbox.source import FanboxSourcePlugin, _cookies, _media_urls
 
 
+@pytest.fixture(autouse=True)
+def _manual_fanbox_session(monkeypatch):
+    """Keep these tests on the manual-cookie path (no minting) so they reach the
+    patched httpx client. Minting from a pixiv PHPSESSID is covered in
+    test_fanbox_session.py."""
+
+    async def _resolve(credentials):
+        return (_cookies(credentials) or {"FANBOXSESSID": "test"}), None, False
+
+    monkeypatch.setattr("services.fanbox_session.resolve_cookies_and_session", _resolve)
+
+
 def test_policy_keeps_credential_scope_separate_from_selection():
     assert FanboxDownloadPolicy(content="free_only").includes_fee(0)
     assert not FanboxDownloadPolicy(content="free_only").includes_fee(500)
