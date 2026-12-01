@@ -197,7 +197,7 @@ class FanboxSourcePlugin(SourcePlugin):
     """Download individual Fanbox posts into one Jyzrox gallery."""
 
     meta = PluginMeta(
-        name="Pixiv Fanbox",
+        name="Fanbox",
         source_id="fanbox",
         version=__version__,
         description="Fanbox post downloader with per-job free/paid selection",

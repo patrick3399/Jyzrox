@@ -15,6 +15,16 @@ import { PluginCredentialSection } from '@/components/credentials/PluginCredenti
 import { SiteCredentialSection } from '@/components/credentials/SiteCredentialSection'
 import { SauceNaoSection } from '@/components/credentials/SauceNaoSection'
 
+// The plugin list arrives in registry order, which also decides URL-matching
+// precedence (Fanbox registers before Pixiv), so the display order is set here.
+// Plugins not listed keep their registry order after these.
+const SECTION_ORDER = ['ehentai', 'pixiv', 'fanbox']
+
+function sectionRank(sourceId: string): number {
+  const index = SECTION_ORDER.indexOf(sourceId)
+  return index === -1 ? SECTION_ORDER.length : index
+}
+
 export default function CredentialsPage() {
   useLocale()
   const router = useRouter()
@@ -82,7 +92,9 @@ export default function CredentialsPage() {
   }
 
   // Exclude gallery_dl from the plugin list (rendered as generic cookie section)
-  const pluginSections = plugins.filter((p) => p.source_id !== 'gallery_dl')
+  const pluginSections = plugins
+    .filter((p) => p.source_id !== 'gallery_dl')
+    .sort((a, b) => sectionRank(a.source_id) - sectionRank(b.source_id))
 
   return (
     <PageContainer variant="secondary">

@@ -117,6 +117,25 @@ describe('CredentialsPage plugin flows', () => {
     )
   })
 
+  it('lists Pixiv above Fanbox even though the registry returns Fanbox first', async () => {
+    // Registry order also decides URL-matching precedence (Fanbox registers
+    // before Pixiv), so the page must reorder rather than rely on it.
+    mockListPlugins.mockResolvedValue({
+      plugins: [
+        { ...fanboxPlugin, name: 'Fanbox' },
+        { ...fanboxPlugin, name: 'Other Site', source_id: 'other' },
+        { ...fanboxPlugin, name: 'Pixiv', source_id: 'pixiv' },
+      ],
+    })
+    render(<CredentialsPage />)
+
+    const pixiv = await screen.findByRole('button', { name: /^Pixiv/ })
+    const fanbox = screen.getByRole('button', { name: /^Fanbox/ })
+    const other = screen.getByRole('button', { name: /^Other Site/ })
+    expect(pixiv.compareDocumentPosition(fanbox) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(fanbox.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('keeps save disabled until a required field is filled', async () => {
     mockListPlugins.mockResolvedValue({
       plugins: [
