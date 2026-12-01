@@ -207,6 +207,17 @@ export interface ArtistImageItem extends GalleryImage {
   gallery_source_id: string
 }
 
+export type ArtistSort = 'posted_at' | 'title' | 'added_at'
+
+/**
+ * Order of an artist's galleries, and so of their images across galleries.
+ * Pages within a gallery are always ascending.
+ */
+export interface ArtistOrder {
+  sort: ArtistSort
+  dir: 'asc' | 'desc'
+}
+
 export interface ArtistDetail {
   artist_id: string
   artist_name: string

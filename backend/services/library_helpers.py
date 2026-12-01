@@ -7,12 +7,13 @@ import json
 from urllib.parse import unquote
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import not_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.auth import gallery_access_filter
 from core.gallery_helpers import (
     build_cover_map,
+    get_blocked_tag_strings,
 )
 from db.models import (
     Gallery,
@@ -24,7 +25,7 @@ from db.models import (
 from services.gallery_lifecycle import (
     trash_scope,
 )
-from services.gallery_sort import encode_value
+from services.gallery_sort import Direction, encode_value
 
 _build_cover_map = build_cover_map
 
@@ -48,6 +49,12 @@ def trash_filter(auth: dict):
     return trash_scope(auth)
 
 
+async def blocked_gallery_filters(db: AsyncSession, user_id: int) -> tuple:
+    """WHERE clauses hiding galleries that carry any of the user's blocked tags (empty if none)."""
+    blocked_tags = await get_blocked_tag_strings(db, user_id)
+    return (not_(Gallery.tags_array.overlap(blocked_tags)),) if blocked_tags else ()
+
+
 def cursor_secret() -> bytes:
     """Return the HMAC signing key for pagination cursors."""
     from core.keys import cursor_hmac_key
@@ -55,15 +62,15 @@ def cursor_secret() -> bytes:
     return cursor_hmac_key()
 
 
-def encode_cursor(gallery: Gallery, sort: str, value) -> str:
-    """Encode sort key + id into a signed URL-safe base64 cursor string.
+def encode_cursor(gallery: Gallery, sort: str, value, direction: Direction = "desc") -> str:
+    """Encode sort key + direction + id into a signed URL-safe base64 cursor string.
 
     ``value`` is the row's sort value (the viewer's rating for ``rating``); None
     encodes as JSON null (NULL row).
 
     Format: <base64url(json)>.<hmac-sha256-hex>
     """
-    payload = {"id": gallery.id, "v": encode_value(value), "s": sort}
+    payload = {"id": gallery.id, "v": encode_value(value), "s": sort, "d": direction}
     encoded = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
     sig = hmac.new(_cursor_secret(), encoded.encode(), hashlib.sha256).hexdigest()
     return f"{encoded}.{sig}"

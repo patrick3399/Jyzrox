@@ -880,8 +880,9 @@ const ja: Record<string, string> = {
   'artists.viewImages': '画像',
   'artists.readAll': 'すべて読む',
   'artists.totalImages': '{count}枚の画像',
-  'artists.sortNewest': '新しい順',
-  'artists.sortOldest': '古い順',
+  'artists.sortPostedDate': '投稿日',
+  'artists.sortTitle': 'タイトル',
+  'artists.sortDateAdded': '追加日',
   'artists.noImages': '画像が見つかりません。',
   'artists.fromGallery': '出典: {title}',
 

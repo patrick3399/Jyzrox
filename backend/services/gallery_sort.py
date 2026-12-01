@@ -13,6 +13,9 @@ the NULL placement defined by each spec's ``nulls`` policy:
 - ``last``: NULL rows (undated / unrated) come at the end in both directions.
 """
 
+import re
+import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
@@ -97,6 +100,36 @@ def keyset_after(spec: SortSpec, expr, id_col, direction: Direction, value, curs
         return or_(and_(expr.is_(None), id_after), expr.is_not(None))  # natural + desc: NULLs first
     core = or_(after(expr, value), and_(expr == value, id_after))
     return or_(core, expr.is_(None)) if nulls_at_end else core
+
+
+_DIGIT_RUN = re.compile(r"\d+")
+
+
+def natural_title_key(title: str | None) -> str:
+    """Natural-order key: NFKC, casefolded, digit runs zero-padded, compared as a plain string.
+
+    A plain string (not text/int chunks) keeps "(x)" ahead of "(x2)": the ")" is
+    compared with the first padded digit.
+    """
+    normalized = unicodedata.normalize("NFKC", title or "").casefold()
+    return _DIGIT_RUN.sub(lambda m: m.group().zfill(10), normalized)
+
+
+def natural_title_order(rows: Iterable, direction: Direction) -> list:
+    """Sort rows exposing ``id``, ``title`` and ``posted_at`` by natural title.
+
+    Shared by the artist galleries grid and the artist reader so both show one order.
+    Ascending: empty titles last; ties by posted_at (NULLs last), then id.
+    Descending is the exact reverse.
+    """
+
+    def key(row):
+        title_key = natural_title_key(row.title)
+        undated = row.posted_at is None
+        # The placeholder is only ever compared with itself: ``undated`` separates it from real dates.
+        return (not title_key, title_key, undated, datetime.min if undated else row.posted_at, row.id)
+
+    return sorted(rows, key=key, reverse=direction == "desc")
 
 
 def encode_value(value) -> str | None:

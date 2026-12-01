@@ -2122,8 +2122,8 @@ class TestArtistImages:
         assert "page" in data
         assert "has_next" in data
 
-    async def test_artist_images_sort_oldest(self, client, db_session):
-        """sort=oldest should still return 200 with valid response."""
+    async def test_artist_images_sort_added_at_desc(self, client, db_session):
+        """sort=added_at with dir=desc should return 200 with valid response."""
         await db_session.execute(
             text(
                 "INSERT INTO galleries (source, source_id, title, download_status, "
@@ -2136,7 +2136,10 @@ class TestArtistImages:
 
         await _insert_image(db_session, gallery_id, page_num=1, filename="s1.jpg")
 
-        resp = await client.get("/api/library/artists/pixiv:art_sort/images", params={"sort": "oldest"})
+        resp = await client.get(
+            "/api/library/artists/pixiv:art_sort/images",
+            params={"sort": "added_at", "dir": "desc"},
+        )
         assert resp.status_code == 200
         assert resp.json()["total"] == 1
 

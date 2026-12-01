@@ -1919,8 +1919,9 @@ const ko: Record<string, string> = {
   'artists.viewImages': '이미지',
   'artists.readAll': '전체 읽기',
   'artists.totalImages': '{count}개 이미지',
-  'artists.sortNewest': '최신순',
-  'artists.sortOldest': '오래된순',
+  'artists.sortPostedDate': '게시일',
+  'artists.sortTitle': '제목',
+  'artists.sortDateAdded': '추가한 날짜',
   'artists.noImages': '이미지를 찾을 수 없습니다.',
   'artists.fromGallery': '출처: {title}',
 

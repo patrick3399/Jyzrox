@@ -103,7 +103,8 @@ export interface GallerySearchParams {
   page?: number
   cursor?: string
   limit?: number
-  sort?: 'added_at' | 'content_updated_at' | 'rating' | 'pages'
+  sort?: 'added_at' | 'content_updated_at' | 'rating' | 'pages' | 'posted_at' | 'title'
+  dir?: 'asc' | 'desc'
   collection?: number
   category?: string
 }

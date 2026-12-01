@@ -10,6 +10,7 @@ import type {
   ArtistSummary,
   ArtistDetail,
   ArtistImageItem,
+  ArtistOrder,
   LibraryFacets,
 } from '../types'
 
@@ -161,7 +162,7 @@ export const libraryGalleries = {
 
   getArtistImages: (
     artistId: string,
-    params: { page?: number; limit?: number; sort?: 'newest' | 'oldest' } = {},
+    params: { page?: number; limit?: number } & Partial<ArtistOrder> = {},
     init?: RequestInit,
   ) =>
     apiFetch<{

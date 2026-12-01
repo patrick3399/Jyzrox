@@ -96,6 +96,18 @@ export function useInfiniteLibraryGalleries(
     { revalidateOnFocus: false },
   )
 
+  // New params start again at page 1. SWR does that by itself only for params
+  // it has not seen: it remembers the page count per first-page key, so going
+  // back to earlier params would restore their old depth. A mount is not a
+  // change, so returning to the page keeps what was loaded.
+  const paramsKey = JSON.stringify(params)
+  const paramsKeyRef = useRef(paramsKey)
+  useEffect(() => {
+    if (paramsKeyRef.current === paramsKey) return
+    paramsKeyRef.current = paramsKey
+    if (size > 1) setSize(1)
+  }, [paramsKey, size, setSize])
+
   const galleries = useMemo(() => (data ? data.flatMap((page) => page.galleries) : []), [data])
   const total = data?.[0]?.total
   const isLoadingMore =

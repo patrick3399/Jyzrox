@@ -1843,8 +1843,9 @@ const zhTW: Record<string, string> = {
   'artists.readAll': '全部閱讀',
   'artists.fromGallery': '來源：{title}',
   'artists.sortLatest': '最新',
-  'artists.sortNewest': '最新優先',
-  'artists.sortOldest': '最舊優先',
+  'artists.sortPostedDate': '發布日期',
+  'artists.sortTitle': '標題',
+  'artists.sortDateAdded': '加入日期',
   'artists.sortGalleryCount': '圖庫數',
   'artists.sortTotalPages': '總頁數',
 

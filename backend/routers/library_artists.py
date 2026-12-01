@@ -3,7 +3,7 @@
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import asc, desc, func, or_, select
+from sqlalchemy import asc, case, desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -22,7 +22,9 @@ from services.cas import (
     image_file_url,
 )
 from services.cas import thumb_url as cas_thumb_url
+from services.gallery_sort import SORT_SPECS, Direction, natural_title_order, order_by
 from services.library_helpers import artist_display_name as _artist_display_name
+from services.library_helpers import blocked_gallery_filters
 from services.library_serializers import file_size as _file_size
 from services.library_serializers import is_pending as _is_pending
 from services.library_serializers import media_type as _media_type
@@ -182,16 +184,51 @@ async def get_artist_summary(
     }
 
 
+async def _title_page_window(
+    db: AsyncSession, filters: tuple, direction: Direction, offset: int, limit: int
+) -> tuple[list[int], int]:
+    """Gallery ids overlapping one page of the title-ordered image list, and the rows to skip in the first.
+
+    Titles are ordered in Python; narrowing to the page keeps the SQL rank CASE at no more than
+    ``limit`` galleries, however many the artist has.
+    """
+    stmt = (
+        select(Gallery.id, Gallery.title, Gallery.posted_at, func.count(Image.id).label("image_count"))
+        .join(Image, Image.gallery_id == Gallery.id)
+        .where(*filters)
+        .group_by(Gallery.id)
+    )
+    gallery_ids: list[int] = []
+    skip = 0
+    start = 0
+    for row in natural_title_order((await db.execute(stmt)).all(), direction):
+        end = start + row.image_count
+        if end > offset:
+            if not gallery_ids:
+                skip = offset - start
+            gallery_ids.append(row.id)
+            if end >= offset + limit:
+                break
+        start = end
+    return gallery_ids, skip
+
+
 @router.get("/artists/{artist_id:path}/images")
 async def list_artist_images(
     artist_id: str,
     page: int = Query(default=0, ge=0),
     limit: int = Query(default=40, ge=1, le=200),
-    sort: Literal["newest", "oldest"] = Query(default="newest"),
+    sort: Literal["posted_at", "title", "added_at"] = Query(default="posted_at"),
+    direction: Literal["asc", "desc"] = Query(default="desc", alias="dir"),
     auth: dict = Depends(require_auth),
     db: AsyncSession = Depends(get_db),
 ):
-    """List all images across all galleries for a given artist, paginated."""
+    """List all images across all galleries for a given artist, paginated.
+
+    ``sort`` and ``dir`` order the galleries, matching GET /galleries?artist= with the same
+    parameters; galleries carrying a blocked tag are hidden, as there. Galleries never
+    interleave, and pages inside one gallery are always ascending.
+    """
     # Verify the artist exists (at least one visible gallery with this artist_id)
     exists_stmt = select(func.count(Gallery.id)).where(Gallery.artist_id == artist_id, gallery_access_filter(auth))
     artist_gallery_count = (await db.execute(exists_stmt)).scalar_one()
@@ -199,15 +236,26 @@ async def list_artist_images(
         raise HTTPException(status_code=404, detail="Artist not found")
 
     # Count total images for this artist
-    total_stmt = (
-        select(func.count(Image.id))
-        .join(Gallery, Image.gallery_id == Gallery.id)
-        .where(Gallery.artist_id == artist_id, gallery_access_filter(auth))
+    image_filters = (
+        Gallery.artist_id == artist_id,
+        gallery_access_filter(auth),
+        *await blocked_gallery_filters(db, auth["user_id"]),
+        Image.visibility == "active",
     )
+    total_stmt = select(func.count(Image.id)).join(Gallery, Image.gallery_id == Gallery.id).where(*image_filters)
     total_count = (await db.execute(total_stmt)).scalar_one()
 
+    offset = page * limit
+    page_filters = image_filters
+    if sort == "title":
+        gallery_ids, offset = await _title_page_window(db, image_filters, direction, offset, limit)
+        page_filters = (*image_filters, Gallery.id.in_(gallery_ids))
+        ranks = {gallery_id: rank for rank, gallery_id in enumerate(gallery_ids)}
+        gallery_order = [case(ranks, value=Gallery.id)] if ranks else []
+    else:
+        gallery_order = order_by(SORT_SPECS[sort], getattr(Gallery, sort), Gallery.id, direction)
+
     # Main query: Image + Blob + Gallery for the given artist
-    gallery_order = desc(Gallery.added_at) if sort == "newest" else asc(Gallery.added_at)
     stmt = (
         select(
             Image,
@@ -216,9 +264,9 @@ async def list_artist_images(
             Gallery.source_id.label("gallery_source_id"),
         )
         .join(Gallery, Image.gallery_id == Gallery.id)
-        .where(Gallery.artist_id == artist_id, gallery_access_filter(auth))
-        .order_by(gallery_order, asc(Image.page_num))
-        .offset(page * limit)
+        .where(*page_filters)
+        .order_by(*gallery_order, asc(Image.page_num), asc(Image.id))
+        .offset(offset)
         .limit(limit)
         .options(selectinload(Image.blob))
     )

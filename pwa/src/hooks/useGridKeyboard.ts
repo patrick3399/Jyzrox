@@ -8,6 +8,8 @@ interface UseGridKeyboardOptions {
   onEnter: (index: number) => void
   enabled?: boolean
   restoreFocusedIndex?: number | null
+  /** Changes when the same positions start to mean other items, e.g. a re-sort. */
+  resetKey?: string
 }
 
 export function useGridKeyboard({
@@ -16,10 +18,12 @@ export function useGridKeyboard({
   onEnter,
   enabled = true,
   restoreFocusedIndex = null,
+  resetKey,
 }: UseGridKeyboardOptions) {
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null)
   const elementMapRef = useRef(new Map<number, HTMLElement>())
   const previousTotalItemsRef = useRef(totalItems)
+  const previousResetKeyRef = useRef(resetKey)
   const appliedRestoreIndexRef = useRef<number | null>(null)
 
   const findVisibleIndex = useCallback((backward: boolean): number | null => {
@@ -135,6 +139,14 @@ export function useGridKeyboard({
     }
     previousTotalItemsRef.current = totalItems
   }, [totalItems])
+
+  // A re-sort can keep the count, so the shrink check above does not cover it:
+  // Enter would open whatever now sits at the old position.
+  useEffect(() => {
+    if (previousResetKeyRef.current === resetKey) return
+    previousResetKeyRef.current = resetKey
+    setFocusedIndex(null)
+  }, [resetKey])
 
   return { focusedIndex, registerElement }
 }

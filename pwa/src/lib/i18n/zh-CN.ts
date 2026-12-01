@@ -954,8 +954,9 @@ const zhCN: Record<string, string> = {
   'artists.viewImages': '图片',
   'artists.readAll': '全部阅读',
   'artists.totalImages': '{count} 张图片',
-  'artists.sortNewest': '最新优先',
-  'artists.sortOldest': '最旧优先',
+  'artists.sortPostedDate': '发布日期',
+  'artists.sortTitle': '标题',
+  'artists.sortDateAdded': '添加日期',
   'artists.noImages': '未找到图片。',
   'artists.fromGallery': '来自：{title}',
 

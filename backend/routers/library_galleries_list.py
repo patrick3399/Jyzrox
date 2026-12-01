@@ -10,7 +10,6 @@ from core.auth import gallery_access_filter, require_auth
 from core.database import get_db
 from core.gallery_helpers import (
     build_cover_map,
-    get_blocked_tag_strings,
     get_favorite_set,
     get_rating_map,
     get_reading_list_set,
@@ -24,10 +23,13 @@ from db.models import (
 )
 from services.gallery_sort import (
     SORT_SPECS,
+    Direction,
     keyset_after,
+    natural_title_order,
     order_by,
     parse_cursor_value,
 )
+from services.library_helpers import blocked_gallery_filters
 from services.library_helpers import decode_cursor as _decode_cursor
 from services.library_helpers import encode_cursor as _encode_cursor
 from services.library_serializers import serialize_gallery as _g
@@ -36,9 +38,23 @@ from services.library_serializers import serialize_gallery as _g
 _get_favorite_set = get_favorite_set
 _get_reading_list_set = get_reading_list_set
 _get_rating_map = get_rating_map
-_get_blocked_tag_strings = get_blocked_tag_strings
 _build_cover_map = build_cover_map
 router = APIRouter()
+
+
+async def _natural_title_page(
+    db: AsyncSession, stmt, direction: Direction, offset: int, limit: int
+) -> tuple[list[Gallery], int]:
+    """One page of ``stmt`` in natural title order, plus the number of matching galleries.
+
+    Every match is ranked from (id, title, posted_at); full rows are loaded for the page only.
+    """
+    keys = (await db.execute(stmt.with_only_columns(Gallery.id, Gallery.title, Gallery.posted_at))).all()
+    page_ids = [row.id for row in natural_title_order(keys, direction)[offset : offset + limit]]
+    if not page_ids:
+        return [], len(keys)
+    found = {g.id: g for g in (await db.execute(stmt.where(Gallery.id.in_(page_ids)))).scalars()}
+    return [found[gallery_id] for gallery_id in page_ids if gallery_id in found], len(keys)
 
 
 @router.get("/galleries")
@@ -55,7 +71,10 @@ async def list_galleries(
     category: str | None = Query(default=None),
     page: int = Query(default=0, ge=0),
     limit: int = Query(default=20, ge=1, le=100),
-    sort: Literal["added_at", "content_updated_at", "rating", "pages"] = Query(default="added_at"),
+    sort: Literal["added_at", "content_updated_at", "rating", "pages", "posted_at", "title"] = Query(
+        default="added_at"
+    ),
+    direction: Literal["asc", "desc"] = Query(default="desc", alias="dir"),
     cursor: str | None = Query(default=None),
     collection: int | None = Query(default=None),
     auth: dict = Depends(require_auth),
@@ -71,7 +90,16 @@ async def list_galleries(
       - cursor-based (preferred): pass cursor= from previous response's next_cursor.
         No COUNT(*), O(1) seek via compound index.
       - page-based (legacy): pass page= integer. Capped at page 500.
+
+    sort=title with artist= uses the natural title order of the artist reader and supports
+    page-based pagination only. Without artist= it uses the database collation.
     """
+    natural_titles = sort == "title" and bool(artist)
+    if natural_titles and cursor is not None:
+        raise HTTPException(
+            status_code=400, detail="Cursor pagination is not supported for artist title sort. Use page=."
+        )
+
     stmt = select(Gallery)
     spec = SORT_SPECS[sort]
     # "rating" is the viewer's own rating (user_ratings), not the source rating column.
@@ -84,7 +112,7 @@ async def list_galleries(
         sort_col = UserRating.rating
     else:
         sort_col = getattr(Gallery, sort)
-    order = order_by(spec, sort_col, Gallery.id, "desc")
+    order = order_by(spec, sort_col, Gallery.id, direction)
 
     # Data isolation: non-admin users only see own + system + public galleries
     stmt = stmt.where(gallery_access_filter(auth))
@@ -140,16 +168,16 @@ async def list_galleries(
         )
 
     # Filter out galleries containing blocked tags
-    user_id = auth["user_id"]
-    blocked_tags = await _get_blocked_tag_strings(db, user_id)
-    if blocked_tags:
-        stmt = stmt.where(not_(Gallery.tags_array.overlap(blocked_tags)))
+    stmt = stmt.where(*await blocked_gallery_filters(db, auth["user_id"]))
 
     if cursor is not None:
         # Keyset pagination — no COUNT(*), no OFFSET
         c = _decode_cursor(cursor)
         if c.get("s") != sort:
             raise HTTPException(status_code=400, detail="Cursor sort key does not match current sort parameter")
+        # Cursors issued before "d" existed were all descending.
+        if c.get("d", "desc") != direction:
+            raise HTTPException(status_code=400, detail="Cursor sort direction does not match current dir parameter")
 
         try:
             cursor_id = int(c["id"])
@@ -160,7 +188,7 @@ async def list_galleries(
         except KeyError, TypeError, ValueError:
             raise HTTPException(status_code=400, detail="Invalid cursor value")
 
-        stmt = stmt.where(keyset_after(spec, sort_col, Gallery.id, "desc", cursor_val, cursor_id))
+        stmt = stmt.where(keyset_after(spec, sort_col, Gallery.id, direction, cursor_val, cursor_id))
         stmt = stmt.order_by(*order).limit(limit + 1)
         rows = (await db.execute(stmt)).scalars().all()
 
@@ -178,7 +206,7 @@ async def list_galleries(
         if has_next and rows:
             last = rows[-1]
             next_cursor = _encode_cursor(
-                last, sort, rating_map.get(last.id) if sort == "rating" else getattr(last, sort)
+                last, sort, rating_map.get(last.id) if sort == "rating" else getattr(last, sort), direction
             )
         rl_set = await _get_reading_list_set(db, auth["user_id"], gallery_ids)
 
@@ -202,10 +230,12 @@ async def list_galleries(
         if page > 500:
             raise HTTPException(status_code=400, detail="Page depth exceeds limit. Use cursor= for deep pagination.")
 
-        total = (await db.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
-
-        stmt = stmt.order_by(*order).offset(page * limit).limit(limit)
-        galleries = (await db.execute(stmt)).scalars().all()
+        if natural_titles:
+            galleries, total = await _natural_title_page(db, stmt, direction, page * limit, limit)
+        else:
+            total = (await db.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
+            stmt = stmt.order_by(*order).offset(page * limit).limit(limit)
+            galleries = (await db.execute(stmt)).scalars().all()
 
         gallery_ids = [g.id for g in galleries]
         source_map = {g.id: g.source or "" for g in galleries}
