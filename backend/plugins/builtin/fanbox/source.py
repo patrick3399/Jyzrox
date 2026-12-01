@@ -2,7 +2,7 @@
 
 Fanbox post selection is performed in Jyzrox instead of being delegated to a
 global gallery-dl configuration.  This makes free/paid selection a property of
-the request or subscription while the FANBOXSESSID credential stays global.
+the request or subscription while the Fanbox login stays global.
 """
 
 import asyncio
@@ -26,10 +26,10 @@ from plugins.models import (
     CredentialStatus,
     DiscoveredWorks,
     DownloadResult,
-    FieldDef,
     GalleryImportData,
     GalleryMetadata,
     NewWork,
+    OAuthConfig,
     PluginMeta,
     SiteInfo,
 )
@@ -41,29 +41,6 @@ logger = logging.getLogger(__name__)
 
 _POST_RE = re.compile(r"(?:https?://)?(?:(?:www\.)?fanbox\.cc/@[\w-]+/|[\w-]+\.fanbox\.cc/)posts/(\d+)", re.I)
 _CREATOR_RE = re.compile(r"(?:https?://)?(?:([\w-]+)\.fanbox\.cc|(?:www\.)?fanbox\.cc/@([\w-]+))/?$", re.I)
-
-
-def _cookies(credentials: dict | str | None) -> dict[str, str]:
-    if isinstance(credentials, str):
-        if not credentials.strip():
-            return {}
-        try:
-            parsed = json.loads(credentials)
-        except json.JSONDecodeError:
-            parsed = None
-        if not isinstance(parsed, dict):
-            # Accept a browser-style single cookie value as a convenience for
-            # the dedicated Fanbox credential flow.
-            return {"FANBOXSESSID": credentials.strip()}
-        credentials = parsed
-    if not isinstance(credentials, dict):
-        return {}
-    # The credential form posts the `fanboxsessid` field declared by
-    # credential_flows(); the cookie itself is upper-case.
-    if credentials.get("fanboxsessid"):
-        return {"FANBOXSESSID": str(credentials["fanboxsessid"])}
-    raw = credentials.get("cookies", credentials)
-    return {str(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
 
 
 _FANBOX_ORIGIN = "https://www.fanbox.cc"
@@ -115,8 +92,8 @@ def _halt_error(response, prefix: str) -> str:
     error = _api_error(response) if "json" in (response.headers.get("content-type") or "").lower() else None
     if error in _POP_ERRORS:
         return (
-            f"{prefix} {response.status_code} {error}: Fanbox requires browser proof-of-possession "
-            "verification for this session"
+            f"{prefix} {response.status_code} {error}: the Fanbox session must be linked again "
+            "in Settings → Credentials"
         )
     return f"{prefix} {response.status_code}"
 
@@ -225,9 +202,7 @@ class FanboxSourcePlugin(SourcePlugin):
         version=__version__,
         description="Fanbox post downloader with per-job free/paid selection",
         url_patterns=["fanbox.cc"],
-        credential_schema=[
-            FieldDef(name="fanboxsessid", label="FANBOXSESSID Cookie", field_type="password", required=False)
-        ],
+        credential_schema=[],
         supported_sites=[
             SiteInfo(domain="fanbox.cc", name="Pixiv Fanbox", source_id="fanbox", category="art", has_tags=True)
         ],
@@ -265,7 +240,7 @@ class FanboxSourcePlugin(SourcePlugin):
 
         cookies, session, auth_required = await resolve_cookies_and_session(credentials)
         if auth_required:
-            raise ValueError("Fanbox login required: configure a pixiv PHPSESSID")
+            raise ValueError("Fanbox login required: link Fanbox in Settings → Credentials")
         async with browser_client(cookies=cookies, follow_redirects=True, timeout=45) as client:
             response = await api_get(
                 client, session, "https://api.fanbox.cc/post.paginateCreator", params={"creatorId": creator_id}
@@ -326,9 +301,9 @@ class FanboxSourcePlugin(SourcePlugin):
         # post merely to discover that the account has no entitlement.
         selection_policy = policy
         if policy.content != "free_only":
-            from services.credential import get_credential
+            from services.fanbox_session import session_from_credential
 
-            has_auth = bool(_cookies(credentials)) or bool(await get_credential("pixiv_web"))
+            has_auth = session_from_credential(credentials) is not None
             if not has_auth:
                 selection_policy = policy.model_copy(update={"content": "free_only"})
         works, latest_id = await self.discover_posts(url, last_known, selection_policy, credentials)
@@ -352,23 +327,20 @@ class FanboxSourcePlugin(SourcePlugin):
     def credential_flows(self) -> list[CredentialFlow]:
         return [
             CredentialFlow(
-                flow_type="fields",
-                fields=[
-                    FieldDef(
-                        name="fanboxsessid",
-                        label="FANBOXSESSID Cookie",
-                        field_type="password",
-                        required=False,
-                        placeholder="Paste the FANBOXSESSID cookie value",
-                    )
-                ],
+                flow_type="oauth",
+                oauth_config=OAuthConfig(
+                    auth_url_endpoint="/api/settings/credentials/fanbox/login-url",
+                    callback_endpoint="/api/settings/credentials/fanbox/login-callback",
+                    display_name="Fanbox browser login",
+                ),
             )
         ]
 
     async def verify_credential(self, credentials: dict) -> CredentialStatus:
-        cookies = _cookies(credentials)
-        if not cookies.get("FANBOXSESSID"):
-            return CredentialStatus(valid=False, error="FANBOXSESSID cookie is required for paid posts")
+        from services.fanbox_session import session_from_credential
+
+        if session_from_credential(credentials) is None:
+            return CredentialStatus(valid=False, error="Link Fanbox with the browser login in Settings → Credentials")
         return CredentialStatus(valid=True)
 
     async def download(
@@ -410,7 +382,7 @@ class FanboxSourcePlugin(SourcePlugin):
                 status="failed",
                 downloaded=0,
                 total=0,
-                error="Fanbox login required: configure a pixiv PHPSESSID",
+                error="Fanbox login required: link Fanbox in Settings → Credentials",
                 halt="auth",
             )
         async with browser_client(cookies=cookies, follow_redirects=True, timeout=45) as client:

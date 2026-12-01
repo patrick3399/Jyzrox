@@ -1459,6 +1459,17 @@ const zhCN: Record<string, string> = {
   'settings.pixivOauthHint': '在 Network 标签（筛选 code=）找到这条请求：',
   'settings.pixivOauthHint2': '复制 code= 后面那段（约 40 字）。约 60 秒后过期，请尽快粘贴。',
   'settings.pixivOauthStep4': '4. 把 code（或整串 callback 地址）粘贴到这里：',
+  'settings.fanboxLoginSteps': '步骤（建议使用无痕 / 隐身窗口）：',
+  'settings.fanboxLoginStep1': '1. 打开开发者工具（F12）→ Network 标签，并勾选“Preserve log”',
+  'settings.fanboxLoginStep2': '2. 点击“获取登录地址”，在该窗口打开地址；如被要求请登录 pixiv',
+  'settings.fanboxLoginStep3': '3. 选择你的账号 / 继续。页面最后会停在 Fanbox 错误页，这是正常的',
+  'settings.fanboxLoginStep4':
+    '4. 在 Network 标签（筛选：callback）对 www.fanbox.cc/auth/callback?…code=… 请求右键 → Copy → Copy link address，并在约一分钟内粘贴到下方',
+  'settings.fanboxLoginCopyUrl': '打开这个地址：',
+  'settings.fanboxLoginPaste': '在此粘贴 callback 地址',
+  'settings.fanboxLoginHint': '每个登录地址只能使用一次。若保存失败，请重新获取地址再试。',
+  'settings.fanboxLoginSaved': 'Fanbox 已关联',
+  'settings.fanboxLoginFailed': 'Fanbox 登录失败',
 
   // ── Share Target ──
   'share.title': '快速下载',

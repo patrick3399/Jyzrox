@@ -9,12 +9,14 @@ was built with is recorded before the swap, which tells a Chrome client from a
 plain one. Header order and the TLS fingerprint are covered in test_browser_http.
 """
 
+import json
 import re
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
 import requests
+from cryptography.hazmat.primitives.asymmetric import ec
 from requests.adapters import BaseAdapter
 
 from core.client_identity import (
@@ -26,6 +28,7 @@ from core.client_identity import (
     pixiv_app_headers,
     pixiv_app_token_headers,
 )
+from services import fanbox_session as fs
 from services.browser_http import ImpersonatingTransport
 
 _RealAsyncClient = httpx.AsyncClient
@@ -355,6 +358,7 @@ async def test_fanbox_api_calls_are_chrome_fetches_and_media_are_image_loads(mon
     from plugins.builtin.fanbox.policy import FanboxDownloadPolicy
     from plugins.builtin.fanbox.source import FanboxSourcePlugin
 
+    blob = json.dumps({"sessid": "s", "key_pem": fs._dump_key(ec.generate_private_key(ec.SECP256R1()))})
     media_url = "https://downloads.fanbox.cc/images/post/42/1.jpeg"
     post = {
         "id": "42",
@@ -376,13 +380,11 @@ async def test_fanbox_api_calls_are_chrome_fetches_and_media_are_image_loads(mon
     monkeypatch.setattr(httpx, "AsyncClient", recorder.client_class)
     plugin = FanboxSourcePlugin()
 
-    result = await plugin.download(
-        "https://www.fanbox.cc/@artist/posts/42", tmp_path, credentials={"fanboxsessid": "s"}
-    )
+    result = await plugin.download("https://www.fanbox.cc/@artist/posts/42", tmp_path, credentials=blob)
     # Pass the manual FANBOXSESSID so resolve_cookies_and_session short-circuits
     # on it; without credentials it would try to mint a session and read the
     # credentials table, which this identity test's sqlite does not create.
-    await plugin.discover_posts("https://www.fanbox.cc/@artist", None, FanboxDownloadPolicy(), {"fanboxsessid": "s"})
+    await plugin.discover_posts("https://www.fanbox.cc/@artist", None, FanboxDownloadPolicy(), blob)
 
     assert result.downloaded == 1
     recorder.assert_all_impersonate_chrome()

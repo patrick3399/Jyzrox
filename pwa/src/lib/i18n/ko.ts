@@ -1043,6 +1043,20 @@ const ko: Record<string, string> = {
   'settings.pixivOauthHint2':
     'code= 이후 값 (약 40자)을 복사하세요. 약 60초 후 만료되니 빠르게 붙여넣으세요.',
   'settings.pixivOauthStep4': '4. code (또는 전체 callback URL)를 여기에 붙여넣기:',
+  'settings.fanboxLoginSteps': '단계 (시크릿 / 비공개 창 권장):',
+  'settings.fanboxLoginStep1': '1. 개발자 도구(F12) → Network 탭을 열고 "Preserve log"를 켭니다',
+  'settings.fanboxLoginStep2':
+    '2. "로그인 URL 가져오기"를 클릭하고 해당 창에서 URL을 엽니다. 요청되면 pixiv에 로그인합니다',
+  'settings.fanboxLoginStep3':
+    '3. 계정을 선택 / 계속합니다. 마지막에 Fanbox 오류 페이지가 표시되지만 정상입니다',
+  'settings.fanboxLoginStep4':
+    '4. Network 탭(필터: callback)에서 www.fanbox.cc/auth/callback?…code=… 요청을 우클릭 → Copy → Copy link address 후 1분 이내에 아래에 붙여넣습니다',
+  'settings.fanboxLoginCopyUrl': '이 URL 열기:',
+  'settings.fanboxLoginPaste': 'callback URL을 여기에 붙여넣기',
+  'settings.fanboxLoginHint':
+    '각 로그인 URL은 한 번만 사용할 수 있습니다. 저장에 실패하면 새 URL을 받아 다시 시도하세요.',
+  'settings.fanboxLoginSaved': 'Fanbox 연동됨',
+  'settings.fanboxLoginFailed': 'Fanbox 로그인 실패',
   'settings.media.rescan': '모든 라이브러리 재스캔',
   'settings.media.rescan.desc': '파일 확인, 페이지 수 업데이트, 누락된 썸네일 재생성',
   'settings.media.rescan.running': '스캔 중: {processed}/{total} 갤러리',

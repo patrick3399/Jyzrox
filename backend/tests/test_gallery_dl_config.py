@@ -925,3 +925,27 @@ def test_sync_diagnostic_reports_throttle_signals_sorted():
     ctx: dict = {}
     _sync_diagnostic(state, ctx)
     assert ctx["throttle_signals"] == ["http_403", "http_429"]
+
+
+@pytest.mark.asyncio
+async def test_fanbox_linked_session_never_reaches_gallery_dl_config(mock_config_path):
+    """The linked Fanbox session blob carries a private key and is not a cookie jar:
+    a gallery-dl fanbox fallback must not receive it as extractor cookies."""
+    from plugins.builtin.gallery_dl._config import _build_gallery_dl_config
+
+    blob = json.dumps(
+        {
+            "sessid": "authed-sessid",
+            "key_pem": "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n",
+            "minted_at": 1,
+        }
+    )
+    await _build_gallery_dl_config({"fanbox": blob})
+
+    raw = mock_config_path.read_text()
+    assert "key_pem" not in raw
+    assert "PRIVATE KEY" not in raw
+    assert "authed-sessid" not in raw
+    fanbox = json.loads(raw).get("extractor", {}).get("fanbox", {})
+    assert "cookies" not in fanbox
+    assert "cookies-update" not in fanbox

@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button'
 import { StatusBadge } from '@/components/credentials/shared'
 import { EhExtras, EhFieldsFlow } from '@/components/credentials/EhFlows'
 import { PixivOAuthFlow, PixivTokenFlow } from '@/components/credentials/PixivFlows'
+import { FanboxLoginFlow } from '@/components/credentials/FanboxFlows'
 import { GenericFieldsFlow } from '@/components/credentials/GenericFlows'
 
 // ── FlowLabel: human-readable flow type label ────────────────────────────
@@ -60,6 +61,7 @@ export function PluginCredentialSection({
 
   const isEh = plugin.source_id === 'ehentai'
   const isPixiv = plugin.source_id === 'pixiv'
+  const isFanbox = plugin.source_id === 'fanbox'
 
   useEffect(() => {
     if (isEh && isOpen) {
@@ -134,6 +136,8 @@ export function PluginCredentialSection({
       specialFlow = <PixivOAuthFlow saveAs={saveAs} onSaved={onPixivSaved} />
     else if (currentFlow.flow_type === 'fields')
       specialFlow = <PixivTokenFlow saveAs={saveAs} onSaved={onPixivSaved} />
+  } else if (currentFlow && isFanbox && currentFlow.flow_type === 'oauth') {
+    specialFlow = <FanboxLoginFlow saveAs={saveAs} onSaved={afterSave} />
   }
 
   // A non-fields flow with no bespoke component has no UI to offer.

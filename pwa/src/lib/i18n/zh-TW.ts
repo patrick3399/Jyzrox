@@ -1405,6 +1405,17 @@ const zhTW: Record<string, string> = {
   'settings.pixivOauthHint': '在 Network 分頁（篩選 code=）找到這條請求：',
   'settings.pixivOauthHint2': '複製 code= 後面那段（約 40 字）。約 60 秒後過期，請盡快貼上。',
   'settings.pixivOauthStep4': '4. 把 code（或整串 callback 網址）貼到這裡：',
+  'settings.fanboxLoginSteps': '步驟（建議使用無痕 / 私密視窗）：',
+  'settings.fanboxLoginStep1': '1. 開啟開發者工具（F12）→ Network 分頁，並勾選「Preserve log」',
+  'settings.fanboxLoginStep2': '2. 點「取得登入網址」，在該視窗開啟網址；若被要求請登入 pixiv',
+  'settings.fanboxLoginStep3': '3. 選擇你的帳號 / 繼續。頁面最後會停在 Fanbox 錯誤頁，這是正常的',
+  'settings.fanboxLoginStep4':
+    '4. 在 Network 分頁（篩選：callback）對 www.fanbox.cc/auth/callback?…code=… 請求按右鍵 → Copy → Copy link address，並在約一分鐘內貼到下方',
+  'settings.fanboxLoginCopyUrl': '開啟這個網址：',
+  'settings.fanboxLoginPaste': '在此貼上 callback 網址',
+  'settings.fanboxLoginHint': '每個登入網址只能使用一次。若儲存失敗，請重新取得網址再試。',
+  'settings.fanboxLoginSaved': 'Fanbox 已連結',
+  'settings.fanboxLoginFailed': 'Fanbox 登入失敗',
 
   // ── Share Target ──
   'share.title': '快速下載',

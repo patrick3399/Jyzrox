@@ -1419,6 +1419,20 @@ const en: Record<string, string> = {
   'settings.pixivOauthHint2':
     'Copy the value after code= (about 40 characters). It expires in ~60 seconds, so paste it quickly.',
   'settings.pixivOauthStep4': '4. Paste the code (or the whole callback URL) here:',
+  'settings.fanboxLoginSteps': 'Steps (a private / incognito window is safest):',
+  'settings.fanboxLoginStep1': '1. Open DevTools (F12) → Network tab and turn on "Preserve log"',
+  'settings.fanboxLoginStep2':
+    '2. Click "Get Login URL" and open the URL in that window; log in to pixiv if asked',
+  'settings.fanboxLoginStep3':
+    '3. Choose your account / Continue. The page ends on a Fanbox error page — that is expected',
+  'settings.fanboxLoginStep4':
+    '4. In the Network tab (filter: callback), right-click the www.fanbox.cc/auth/callback?…code=… request → Copy → Copy link address, and paste it below within about a minute',
+  'settings.fanboxLoginCopyUrl': 'Open this URL:',
+  'settings.fanboxLoginPaste': 'Paste the callback URL here',
+  'settings.fanboxLoginHint':
+    'Each login URL works once. If saving fails, get a new URL and try again.',
+  'settings.fanboxLoginSaved': 'Fanbox linked',
+  'settings.fanboxLoginFailed': 'Fanbox login failed',
 
   // ── Share Target ──
   'share.title': 'Quick Download',

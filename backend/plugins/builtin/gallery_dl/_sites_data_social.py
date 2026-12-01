@@ -78,7 +78,9 @@ SITES_EH_SOCIAL: tuple[GdlSiteConfig, ...] = (
         name="Pixiv Fanbox",
         category="art",
         has_tags=True,
-        credential_type="cookies",
+        # The native plugin owns the Fanbox login; its stored session (with a private key)
+        # is not a cookie jar for gallery-dl.
+        credential_type="none",
         credential_requirement="recommended",
         credential_warning_code="fanbox_credentials_recommended",
         artist_from="uploader",

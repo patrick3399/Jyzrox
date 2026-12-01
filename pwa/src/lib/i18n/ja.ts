@@ -1635,6 +1635,21 @@ const ja: Record<string, string> = {
   'settings.pixivOauthHint2':
     'code=以降の値（約40文字）をコピー。約60秒で失効するので、すぐに貼り付けてください。',
   'settings.pixivOauthStep4': '4. code（またはcallback URL全体）をここに貼り付け：',
+  'settings.fanboxLoginSteps': '手順（シークレット / プライベートウィンドウ推奨）：',
+  'settings.fanboxLoginStep1':
+    '1. 開発者ツール（F12）→ Network タブを開き、「Preserve log」をオンにする',
+  'settings.fanboxLoginStep2':
+    '2. 「ログインURLを取得」をクリックし、そのウィンドウでURLを開く。求められたら pixiv にログイン',
+  'settings.fanboxLoginStep3':
+    '3. アカウントを選択 / 続行。最後は Fanbox のエラーページになりますが、正常です',
+  'settings.fanboxLoginStep4':
+    '4. Network タブ（フィルター: callback）で www.fanbox.cc/auth/callback?…code=… のリクエストを右クリック → Copy → Copy link address し、1分以内に下に貼り付け',
+  'settings.fanboxLoginCopyUrl': 'このURLを開く：',
+  'settings.fanboxLoginPaste': 'callback URLをここに貼り付け',
+  'settings.fanboxLoginHint':
+    '各ログインURLは1回のみ有効です。保存に失敗したら、新しいURLを取得してやり直してください。',
+  'settings.fanboxLoginSaved': 'Fanbox を連携しました',
+  'settings.fanboxLoginFailed': 'Fanbox ログインに失敗しました',
 
   // ── Bottom Tab Bar ──
   'settings.bottomTab': 'ボトムタブバー',

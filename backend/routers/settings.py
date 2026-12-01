@@ -8,6 +8,7 @@ from fastapi import APIRouter
 
 from routers import (
     settings_credentials_eh,
+    settings_credentials_fanbox,
     settings_credentials_misc,
     settings_credentials_pixiv,
     settings_eh_alerts,
@@ -21,6 +22,7 @@ router = APIRouter(tags=["settings"])
 
 router.include_router(settings_credentials_eh.router)
 router.include_router(settings_credentials_pixiv.router)
+router.include_router(settings_credentials_fanbox.router)
 router.include_router(settings_credentials_misc.router)
 router.include_router(settings_features.router)
 router.include_router(settings_eh_alerts.router)

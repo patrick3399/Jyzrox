@@ -32,6 +32,11 @@ class PixivOAuthCallbackRequest(AccountScoped):
     code_verifier: str
 
 
+class FanboxLoginCallbackRequest(AccountScoped):
+    callback_url: str = Field(max_length=2048)
+    pending: str = Field(max_length=8192)
+
+
 class GenericCookieRequest(AccountScoped):
     source: str
     cookies: dict[str, str]
