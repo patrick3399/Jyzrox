@@ -30,19 +30,6 @@ def pixiv_credential_flows() -> list[CredentialFlow]:
                 display_name="Pixiv OAuth Login",
             ),
         ),
-        CredentialFlow(
-            flow_type="login",
-            login_endpoint="/api/settings/credentials/pixiv/cookie",
-            fields=[
-                FieldDef(
-                    name="phpsessid",
-                    field_type="password",
-                    label="PHPSESSID Cookie",
-                    required=True,
-                    placeholder="Paste your PHPSESSID from pixiv.net",
-                ),
-            ],
-        ),
     ]
 
 

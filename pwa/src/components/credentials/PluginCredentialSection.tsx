@@ -10,11 +10,7 @@ import type { EhAccount, PluginInfo, CredentialFlow } from '@/lib/types'
 import { Button } from '@/components/ui/button'
 import { StatusBadge } from '@/components/credentials/shared'
 import { EhExtras, EhFieldsFlow } from '@/components/credentials/EhFlows'
-import {
-  PixivOAuthFlow,
-  PixivTokenFlow,
-  PixivCookieFlow,
-} from '@/components/credentials/PixivFlows'
+import { PixivOAuthFlow, PixivTokenFlow } from '@/components/credentials/PixivFlows'
 import { GenericFieldsFlow } from '@/components/credentials/GenericFlows'
 
 // ── FlowLabel: human-readable flow type label ────────────────────────────
@@ -138,8 +134,6 @@ export function PluginCredentialSection({
       specialFlow = <PixivOAuthFlow saveAs={saveAs} onSaved={onPixivSaved} />
     else if (currentFlow.flow_type === 'fields')
       specialFlow = <PixivTokenFlow saveAs={saveAs} onSaved={onPixivSaved} />
-    else if (currentFlow.flow_type === 'login')
-      specialFlow = <PixivCookieFlow saveAs={saveAs} onSaved={onPixivSaved} />
   }
 
   // A non-fields flow with no bespoke component has no UI to offer.

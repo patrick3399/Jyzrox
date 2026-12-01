@@ -24,6 +24,7 @@ from core.client_identity import (
     browser_base_headers,
     browser_headers,
     pixiv_app_headers,
+    pixiv_app_token_headers,
 )
 from services.browser_http import ImpersonatingTransport
 
@@ -120,6 +121,27 @@ def _assert_chrome(request: httpx.Request, kind, site, *, referer=None, origin=N
 def _assert_pixiv_app_identity(headers) -> None:
     for name, value in pixiv_app_headers().items():
         assert headers[name] == value, name
+
+
+def _assert_signed_token_headers(headers) -> None:
+    """The /auth/token request must carry a correctly signed client time."""
+    import hashlib
+
+    _assert_pixiv_app_identity(headers)
+    secret = "28c1fdd170a5204386cb1313c7077b34f83e4aaf4aa829ce78c231e05b0bae2c"
+    client_time = headers["X-Client-Time"]
+    assert client_time.endswith("+00:00")
+    assert headers["X-Client-Hash"] == hashlib.md5((client_time + secret).encode("utf-8")).hexdigest()
+
+
+def test_pixiv_app_token_headers_sign_the_client_time():
+    """Regression: oauth.secure.pixiv.net/auth/token returns 400 without a valid
+    X-Client-Time/X-Client-Hash pair. pixivpy3 signs them for the refresh-token
+    grant, so the app path works; the manual authorization_code exchange (web
+    OAuth, PHPSESSID cookie flow) was sending plain pixiv_app_headers() with no
+    signature, so every code exchange failed with 400 once a real code reached
+    it. The signed headers must extend, not replace, the app identity."""
+    _assert_signed_token_headers(pixiv_app_token_headers())
 
 
 # ---------------------------------------------------------------------------
@@ -357,7 +379,10 @@ async def test_fanbox_api_calls_are_chrome_fetches_and_media_are_image_loads(mon
     result = await plugin.download(
         "https://www.fanbox.cc/@artist/posts/42", tmp_path, credentials={"fanboxsessid": "s"}
     )
-    await plugin.discover_posts("https://www.fanbox.cc/@artist", None, FanboxDownloadPolicy(), None)
+    # Pass the manual FANBOXSESSID so resolve_cookies_and_session short-circuits
+    # on it; without credentials it would try to mint a session and read the
+    # credentials table, which this identity test's sqlite does not create.
+    await plugin.discover_posts("https://www.fanbox.cc/@artist", None, FanboxDownloadPolicy(), {"fanboxsessid": "s"})
 
     assert result.downloaded == 1
     recorder.assert_all_impersonate_chrome()
@@ -519,32 +544,5 @@ async def test_pixiv_oauth_callback_exchanges_code_with_the_app_identity(client)
 
     assert resp.status_code == 200
     assert str(recorder.requests[0].url) == "https://oauth.secure.pixiv.net/auth/token"
-    _assert_pixiv_app_identity(recorder.requests[0].headers)
+    _assert_signed_token_headers(recorder.requests[0].headers)
     assert recorder.transports == [None]
-
-
-async def test_pixiv_cookie_login_uses_chrome_for_the_web_session_and_the_app_for_the_token(client):
-    """The PHPSESSID request is a browser navigation; the token exchange is the app."""
-
-    def respond(request: httpx.Request) -> httpx.Response:
-        if request.url.host == "accounts.pixiv.net":
-            callback = "https://app-api.pixiv.net/web/v1/users/auth/pixiv/callback?code=abc"
-            return httpx.Response(302, headers={"Location": callback})
-        return httpx.Response(200, json={"refresh_token": "rt", "user": {"name": "u"}})
-
-    recorder = _Recorder(respond)
-    with (
-        patch("routers.settings_credentials_pixiv.set_credential", new_callable=AsyncMock),
-        patch("httpx.AsyncClient", recorder.client_class),
-    ):
-        resp = await client.post("/api/settings/credentials/pixiv/cookie", json={"phpsessid": "session"})
-
-    assert resp.status_code == 200
-    web, token = recorder.requests
-    web_transport, token_transport = recorder.transports
-    assert web.url.host == "accounts.pixiv.net"
-    assert isinstance(web_transport, ImpersonatingTransport)
-    _assert_chrome(web, "document", "none")
-    assert token.url.host == "oauth.secure.pixiv.net"
-    assert token_transport is None
-    _assert_pixiv_app_identity(token.headers)

@@ -918,6 +918,26 @@ class TestPixivOAuthUrl:
         assert "code_verifier" in data
         assert "pixiv" in data["url"].lower()
 
+    async def test_get_pixiv_oauth_url_uses_app_api_login_not_accounts_login(self, client):
+        """Regression: the OAuth URL must be the app-api mobile-login endpoint.
+
+        The old ``accounts.pixiv.net/login?...&response_type=code`` URL is not an
+        OAuth authorize endpoint — for a logged-in browser it just 302s back to
+        ``www.pixiv.net`` and never issues a ``code``, so the paste-the-callback
+        step could never complete. The working URL is ``app-api.pixiv.net/web/v1/
+        login`` with ``client=pixiv-android``.
+        """
+        resp = await client.get("/api/settings/credentials/pixiv/oauth-url")
+        assert resp.status_code == 200
+        url = resp.json()["url"]
+        assert url.startswith("https://app-api.pixiv.net/web/v1/login?")
+        assert "client=pixiv-android" in url
+        assert "code_challenge_method=S256" in url
+        # The broken markers must be gone, or an authenticated browser gets
+        # bounced to www.pixiv.net with no authorization code.
+        assert "accounts.pixiv.net/login" not in url
+        assert "response_type=code" not in url
+
     async def test_get_pixiv_oauth_url_requires_auth(self, unauthed_client):
         """Unauthenticated request should return 401."""
         resp = await unauthed_client.get("/api/settings/credentials/pixiv/oauth-url")

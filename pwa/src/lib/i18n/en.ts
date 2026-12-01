@@ -465,7 +465,8 @@ const en: Record<string, string> = {
   'settings.noSessions': 'No active sessions found.',
   'settings.logOut': 'Log Out',
   'settings.pixivRefreshToken': 'refresh_token',
-  'settings.pixivHint': 'Obtain via pixivpy or the Pixiv OAuth flow.',
+  'settings.pixivHint':
+    'Get one with the gppt tool (pip install gppt), or use the OAuth login option above.',
   'settings.pixivAccount': 'Account',
   'settings.ehCookiesSaved': 'E-Hentai cookies saved successfully',
   'settings.ehCookiesFailed': 'Failed to save E-Hentai cookies',
@@ -1408,22 +1409,16 @@ const en: Record<string, string> = {
   'settings.cacheEhGallery': 'EH Gallery Cache',
   'settings.cacheEhImage': 'EH Image Cache',
   'settings.cacheThumbs': 'Thumbnail Cache',
-  'settings.pixivOauthSteps': 'Steps:',
-  'settings.pixivOauthStep1': '1. Click the button below to open the Pixiv login page',
-  'settings.pixivOauthStep2': '2. Log in with your Pixiv account',
+  'settings.pixivOauthSteps': 'Steps (use a private / incognito window):',
+  'settings.pixivOauthCopyUrl': 'Open this URL in a private / incognito window:',
+  'settings.pixivOauthStep1': '1. Open DevTools (F12) → Network tab and turn on "Preserve log"',
+  'settings.pixivOauthStep2': '2. Click the button below and log in with your Pixiv account',
   'settings.pixivOauthStep3':
-    '3. After login, the page will redirect. Quickly copy the URL from the address bar during the redirect.',
-  'settings.pixivOauthHint': 'Hint: The URL format is',
+    '3. After login the browser tries to open a pixiv:// link — it will not open, that is normal',
+  'settings.pixivOauthHint': 'In the Network tab (filter: code=), find the request:',
   'settings.pixivOauthHint2':
-    'If you missed it, press F12 to open DevTools → Network tab, find the callback request and copy the URL',
-  'settings.pixivOauthStep4': '4. Paste the copied URL or the value after code= here:',
-  'settings.pixivCookieTitle': 'Using Session Cookie:',
-  'settings.pixivCookieDesc':
-    'If the Web Login redirect is too fast to copy the URL, use this method instead.',
-  'settings.pixivCookieStep1': 'Open and log in to Pixiv (https://www.pixiv.net) in your browser',
-  'settings.pixivCookieStep2': 'Press F12 to open DevTools → Application (or Storage)',
-  'settings.pixivCookieStep3': 'Find the following cookie under Cookies:',
-  'settings.pixivCookieStep4': 'Copy the value and paste it in the field below',
+    'Copy the value after code= (about 40 characters). It expires in ~60 seconds, so paste it quickly.',
+  'settings.pixivOauthStep4': '4. Paste the code (or the whole callback URL) here:',
 
   // ── Share Target ──
   'share.title': 'Quick Download',

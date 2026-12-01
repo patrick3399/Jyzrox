@@ -27,10 +27,6 @@ class PixivTokenRequest(AccountScoped):
     refresh_token: str
 
 
-class PixivCookieRequest(AccountScoped):
-    phpsessid: str
-
-
 class PixivOAuthCallbackRequest(AccountScoped):
     code: str
     code_verifier: str

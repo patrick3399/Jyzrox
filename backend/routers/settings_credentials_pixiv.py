@@ -10,12 +10,10 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException
 
 from core.auth import require_role
-from core.client_identity import browser_headers, pixiv_app_headers
+from core.client_identity import pixiv_app_token_headers
 from core.config import settings as app_settings
-from services.browser_http import browser_client
 from services.credential import set_credential
 from services.settings_schemas import (
-    PixivCookieRequest,
     PixivOAuthCallbackRequest,
     PixivTokenRequest,
 )
@@ -52,20 +50,26 @@ async def set_pixiv_credentials(
 
 @router.get("/credentials/pixiv/oauth-url")
 async def get_pixiv_oauth_url(_: dict = Depends(_admin)):
-    """Generate PKCE verifier and authorization URL for Pixiv."""
+    """Generate PKCE verifier and the Pixiv mobile-login authorization URL.
+
+    This must be the app-api ``web/v1/login`` endpoint (the one the pixiv
+    Android app's WebView opens), not ``accounts.pixiv.net/login``. The latter
+    is not an OAuth authorize endpoint: for an already-authenticated browser it
+    just 302s back to ``www.pixiv.net`` and never issues an authorization code,
+    so the paste-the-callback step could never succeed. Opening this URL in a
+    logged-in browser lets the user clear Pixiv's ``select_account`` consent
+    page (which pure server-side requests cannot) and lands on
+    ``pixiv://…?code=…`` for them to paste back.
+    """
     code_verifier = secrets.token_urlsafe(32)
     code_challenge_bytes = hashlib.sha256(code_verifier.encode("utf-8")).digest()
     code_challenge = base64.urlsafe_b64encode(code_challenge_bytes).decode("utf-8").rstrip("=")
 
-    client_id = app_settings.pixiv_client_id
-    redirect_uri = "https://app-api.pixiv.net/web/v1/users/auth/pixiv/callback"
     auth_url = (
-        f"https://accounts.pixiv.net/login"
-        f"?client_id={client_id}"
-        f"&redirect_uri={urllib.parse.quote(redirect_uri, safe='')}"
-        f"&response_type=code"
-        f"&code_challenge={code_challenge}"
+        f"https://app-api.pixiv.net/web/v1/login"
+        f"?code_challenge={code_challenge}"
         f"&code_challenge_method=S256"
+        f"&client=pixiv-android"
     )
     return {"url": auth_url, "code_verifier": code_verifier}
 
@@ -79,11 +83,10 @@ async def pixiv_oauth_callback(
     client_id = app_settings.pixiv_client_id
     client_secret = app_settings.pixiv_client_secret
 
-    # Extract code from URL if user pasted the full URL
+    # Accept either the bare authorization code or the full pixiv://…?code=…
+    # (or https callback) URL the browser lands on, and pull the code out.
     code = req.code
     if "code=" in code:
-        import urllib.parse
-
         parsed = urllib.parse.urlparse(code)
         qs = urllib.parse.parse_qs(parsed.query)
         if "code" in qs:
@@ -101,8 +104,16 @@ async def pixiv_oauth_callback(
         }
         async with httpx.AsyncClient() as client:
             resp = await client.post(
-                "https://oauth.secure.pixiv.net/auth/token", data=data, headers=pixiv_app_headers()
+                "https://oauth.secure.pixiv.net/auth/token", data=data, headers=pixiv_app_token_headers()
             )
+            if resp.status_code != 200:
+                logger.error(
+                    "[pixiv oauth-callback] token exchange %s (code_len=%d verifier_len=%d): %s",
+                    resp.status_code,
+                    len(code),
+                    len(req.code_verifier or ""),
+                    resp.text[:500],
+                )
             resp.raise_for_status()
             token_data = resp.json()
             refresh_token = token_data.get("refresh_token")
@@ -114,85 +125,6 @@ async def pixiv_oauth_callback(
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Pixiv OAuth failed: {exc}")
 
-    await set_credential("pixiv", refresh_token, "oauth_token", account=req.account)
-    return {"status": "ok", "username": username}
-
-
-@router.post("/credentials/pixiv/cookie")
-async def set_pixiv_cookie_credentials(
-    req: PixivCookieRequest,
-    _: dict = Depends(_admin),
-):
-    """
-    Simulate Pixiv OAuth flow using a session cookie (PHPSESSID).
-    Catches the 302 redirect to grab the code and exchange it.
-    """
-    code_verifier = secrets.token_urlsafe(32)
-    code_challenge_bytes = hashlib.sha256(code_verifier.encode("utf-8")).digest()
-    code_challenge = base64.urlsafe_b64encode(code_challenge_bytes).decode("utf-8").rstrip("=")
-
-    client_id = app_settings.pixiv_client_id
-    redirect_uri = "https://app-api.pixiv.net/web/v1/users/auth/pixiv/callback"
-    auth_url = (
-        f"https://accounts.pixiv.net/login"
-        f"?client_id={client_id}"
-        f"&redirect_uri={urllib.parse.quote(redirect_uri, safe='')}"
-        f"&response_type=code"
-        f"&code_challenge={code_challenge}"
-        f"&code_challenge_method=S256"
-    )
-
-    try:
-        # Step 1: Hit the OAuth URL with the provided PHPSESSID cookie
-        # follow_redirects=False is crucial here to capture the 302 response
-        cookies = {"PHPSESSID": req.phpsessid}
-        async with browser_client(follow_redirects=False) as client:
-            resp = await client.get(auth_url, cookies=cookies, headers=browser_headers("document", site="none"))
-
-            # The expected success response is a 302 redirect back to the app-api.pixiv.net URL
-            if resp.status_code != 302:
-                raise ValueError("Invalid session cookie or user not logged in. (Expected 302 redirect)")
-
-            location = resp.headers.get("Location")
-            if not location or "code=" not in location:
-                raise ValueError("No authorization code found in redirect URL")
-
-            # Extract code from location
-            parsed = urllib.parse.urlparse(location)
-            qs = urllib.parse.parse_qs(parsed.query)
-            if "code" not in qs:
-                raise ValueError("Failed to extract code from callback URL")
-
-            code = qs["code"][0]
-
-        # Step 2: Exchange the code for a refresh_token (same as OAuth callback)
-        client_secret = app_settings.pixiv_client_secret
-        data = {
-            "client_id": client_id,
-            "client_secret": client_secret,
-            "code": code,
-            "code_verifier": code_verifier,
-            "grant_type": "authorization_code",
-            "redirect_uri": redirect_uri,
-            "include_policy": "true",
-        }
-        async with httpx.AsyncClient() as client:
-            resp = await client.post(
-                "https://oauth.secure.pixiv.net/auth/token", data=data, headers=pixiv_app_headers()
-            )
-            resp.raise_for_status()
-            token_data = resp.json()
-            refresh_token = token_data.get("refresh_token")
-            username = token_data.get("user", {}).get("name", "Unknown")
-
-            if not refresh_token:
-                raise ValueError("No refresh token in response")
-
-    except Exception as exc:
-        logger.error("Pixiv cookie auth failed: %s", exc)
-        raise HTTPException(status_code=400, detail=f"Pixiv cookie auth failed: {exc}")
-
-    # Step 3: Save the credential
     await set_credential("pixiv", refresh_token, "oauth_token", account=req.account)
     return {"status": "ok", "username": username}
 

@@ -39,12 +39,6 @@ export const settings = {
       body: JSON.stringify({ refresh_token, account }),
     }),
 
-  setPixivCookie: (phpsessid: string, account?: string) =>
-    apiFetch<{ status: string; username: string }>('/api/settings/credentials/pixiv/cookie', {
-      method: 'POST',
-      body: JSON.stringify({ phpsessid, account }),
-    }),
-
   getPixivOAuthUrl: () =>
     apiFetch<{ url: string; code_verifier: string }>('/api/settings/credentials/pixiv/oauth-url'),
 

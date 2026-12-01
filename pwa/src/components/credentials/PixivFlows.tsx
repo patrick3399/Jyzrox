@@ -17,7 +17,7 @@ export function PixivOAuthFlow({
   onSaved: (username: string) => void
   saveAs?: string
 }) {
-  const [_oauthUrl, setOauthUrl] = useState('')
+  const [oauthUrl, setOauthUrl] = useState('')
   const [codeVerifier, setCodeVerifier] = useState('')
   const [callbackUrl, setCallbackUrl] = useState('')
   const [saving, setSaving] = useState(false)
@@ -27,7 +27,6 @@ export function PixivOAuthFlow({
       const res = await api.settings.getPixivOAuthUrl()
       setOauthUrl(res.url)
       setCodeVerifier(res.code_verifier)
-      window.open(res.url, '_blank')
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t('common.failedToLoad'))
     }
@@ -67,6 +66,18 @@ export function PixivOAuthFlow({
         <ExternalLink size={14} />
         {t('credentials.oauthGetUrl')}
       </Button>
+      {oauthUrl && (
+        <div>
+          <p className="text-xs text-vault-text-muted mb-1">{t('settings.pixivOauthCopyUrl')}</p>
+          <input
+            type="text"
+            value={oauthUrl}
+            readOnly
+            onFocus={(e) => e.target.select()}
+            className={inputClass}
+          />
+        </div>
+      )}
       {codeVerifier && (
         <div>
           <p className="text-xs text-vault-text-muted mb-1">{t('settings.pixivOauthStep4')}</p>
@@ -135,67 +146,6 @@ export function PixivTokenFlow({
       </div>
       <Button variant="primary" size="md" onClick={handleSave} disabled={saving || !token.trim()}>
         {saving ? t('settings.saving') : t('settings.saveToken')}
-      </Button>
-    </div>
-  )
-}
-
-// ── PixivCookieFlow ───────────────────────────────────────────────────────
-
-export function PixivCookieFlow({
-  onSaved,
-  saveAs,
-}: {
-  onSaved: (username: string) => void
-  saveAs?: string
-}) {
-  const [cookie, setCookie] = useState('')
-  const [saving, setSaving] = useState(false)
-
-  const handleSave = async () => {
-    if (!cookie.trim()) return
-    setSaving(true)
-    try {
-      const result = await api.settings.setPixivCookie(cookie.trim(), saveAs)
-      toast.success(`${t('settings.pixivSaved')}: ${result.username}`)
-      onSaved(result.username)
-      setCookie('')
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : t('settings.pixivFailed'))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  return (
-    <div className="space-y-3 mt-2">
-      <div className="bg-blue-900/20 border border-blue-700/30 rounded-lg p-3 text-xs text-blue-300/90 space-y-1.5">
-        <p className="font-semibold">{t('settings.pixivCookieTitle')}</p>
-        <p>{t('settings.pixivCookieDesc')}</p>
-        <ul className="list-disc list-inside mt-1 ml-1">
-          <li>{t('settings.pixivCookieStep1')}</li>
-          <li>{t('settings.pixivCookieStep2')}</li>
-          <li>
-            {t('settings.pixivCookieStep3')}{' '}
-            <code className="bg-black/30 px-1 rounded">PHPSESSID</code>
-          </li>
-          <li>{t('settings.pixivCookieStep4')}</li>
-        </ul>
-      </div>
-      <div>
-        <label className="block text-xs text-vault-text-muted mb-1">
-          {t('credentials.sessionCookie')} (PHPSESSID)
-        </label>
-        <input
-          type="password"
-          value={cookie}
-          onChange={(e) => setCookie(e.target.value)}
-          placeholder={t('settings.pixivTokenExample')}
-          className={inputClass}
-        />
-      </div>
-      <Button variant="primary" size="md" onClick={handleSave} disabled={saving || !cookie.trim()}>
-        {saving ? t('settings.saving') : t('credentials.oauthExchange')}
       </Button>
     </div>
   )
