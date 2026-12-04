@@ -147,5 +147,8 @@ def test_pixiv_account_migration_rewrites_bare_and_missing_ids_in_single_stateme
 
     assert migration.down_revision == "0039"
     assert all(";" not in stmt for stmt in upgrade_sql + statements)
+    # op.execute runs each string through text(): a regex "(?:en/)" read as a
+    # bind parameter ":en" and failed the deploy's migrate step.
+    assert all(not text(stmt).compile().params for stmt in upgrade_sql + statements)
     assert any("'user:' ||" in stmt and "source_id IS NULL" in stmt for stmt in upgrade_sql)
     assert any("'user:%'" in stmt for stmt in statements)

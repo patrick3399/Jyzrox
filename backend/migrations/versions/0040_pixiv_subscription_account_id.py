@@ -19,9 +19,11 @@ down_revision: str | None = "0039"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-# Same pattern as plugins.builtin.pixiv.source._PIXIV_USER_RE.
+# Same pattern as plugins.builtin.pixiv.source._PIXIV_USER_RE. op.execute wraps
+# the string in text(), where ":name" is a bind parameter: no "(?:" here.
 _AUTHOR_URL = r"pixiv\.net/(en/)?users/[0-9]+"
-_AUTHOR_ID = r"pixiv\.net/(?:en/)?users/([0-9]+)"
+# Only applied to URLs matching _AUTHOR_URL, so the first "users/<digits>" is the author.
+_AUTHOR_ID = r"users/([0-9]+)"
 
 
 def upgrade() -> None:
