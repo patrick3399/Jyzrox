@@ -86,6 +86,7 @@ SITES_EH_SOCIAL: tuple[GdlSiteConfig, ...] = (
         artist_from="uploader",
         subscribe_url_tpl="https://www.fanbox.cc/@{}",
         subscribe_id_pattern=r"/(?:@)?([\\w-]+)",
+        artist_url_tpl="https://www.fanbox.cc/@{}",
         retries=5,
         http_timeout=45,
         sleep_request=1.0,

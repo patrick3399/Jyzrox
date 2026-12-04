@@ -15,7 +15,9 @@ from core.events import EventType, emit_safe
 from core.utils import normalize_download_url
 from db.models import DownloadJob, Gallery, GallerySourceItem, Subscription
 from plugins.builtin.pixiv._browse_common import _browse_router
+from plugins.builtin.pixiv.source import pixiv_account_source_id
 from services.download_admission import admission_key_for
+from services.download_mode import find_account_subscription
 
 _member = require_role("member")
 
@@ -29,17 +31,16 @@ async def get_user_collection(user_id: int, auth: dict = Depends(require_auth)):
             await session.execute(
                 select(Gallery).where(
                     Gallery.source == "pixiv",
-                    Gallery.source_id == f"user:{user_id}",
+                    Gallery.source_id == pixiv_account_source_id(user_id),
                     Gallery.created_by_user_id == auth["user_id"],
                     Gallery.deleted_at.is_(None),
                 )
             )
         ).scalar_one_or_none()
-        subscription = (
-            await session.execute(
-                select(Subscription).where(Subscription.user_id == auth["user_id"], Subscription.url == url)
-            )
-        ).scalar_one_or_none()
+        # Any spelling of the author URL is the same subscription.
+        subscription = await find_account_subscription(
+            session, auth["user_id"], "pixiv", pixiv_account_source_id(user_id)
+        )
         active_job = (
             await session.execute(
                 select(DownloadJob)
@@ -154,35 +155,20 @@ async def sync_user_collection(
 async def subscribe_user_collection(user_id: int, auth: dict = Depends(_member)):
     """Subscribe to Jyzrox author-collection updates; unrelated to Pixiv following."""
     url = f"https://www.pixiv.net/users/{user_id}"
+    account_id = pixiv_account_source_id(user_id)
     next_check = datetime.now(UTC)
     async with async_session() as session:
-        stmt = (
-            pg_insert(Subscription)
-            .values(
-                user_id=auth["user_id"],
-                url=url,
-                name=f"Pixiv user {user_id}",
-                source="pixiv",
-                source_id=str(user_id),
-                enabled=True,
-                auto_download=True,
-                cron_expr="0 */2 * * *",
-                next_check_at=next_check,
-                download_options={"pixiv_collection": True},
-            )
-            .on_conflict_do_update(
-                constraint="subscriptions_user_id_url_key",
-                set_={
-                    "enabled": True,
-                    "auto_download": True,
-                    "source": "pixiv",
-                    "source_id": str(user_id),
-                    "download_options": {"pixiv_collection": True},
-                },
-            )
-            .returning(Subscription.id)
-        )
-        sub_id = (await session.execute(stmt)).scalar_one()
+        # A subscription added by URL under another spelling is this author's:
+        # enable it rather than adding a second one that syncs the same gallery.
+        existing = await find_account_subscription(session, auth["user_id"], "pixiv", account_id)
+        if existing is not None and existing.url != url:
+            existing.enabled = True
+            existing.auto_download = True
+            existing.source_id = account_id
+            existing.download_options = {"pixiv_collection": True}
+            sub_id = existing.id
+        else:
+            sub_id = await _upsert_author_subscription(session, user_id, auth["user_id"], url, account_id, next_check)
         await session.commit()
     await emit_safe(
         EventType.SUBSCRIPTION_CREATED,
@@ -194,17 +180,44 @@ async def subscribe_user_collection(user_id: int, auth: dict = Depends(_member))
     return {"status": "ok", "subscription_id": sub_id}
 
 
+async def _upsert_author_subscription(session, user_id: int, owner_user_id: int, url: str, account_id: str, next_check):
+    stmt = (
+        pg_insert(Subscription)
+        .values(
+            user_id=owner_user_id,
+            url=url,
+            name=f"Pixiv user {user_id}",
+            source="pixiv",
+            source_id=account_id,
+            enabled=True,
+            auto_download=True,
+            cron_expr="0 */2 * * *",
+            next_check_at=next_check,
+            download_options={"pixiv_collection": True},
+        )
+        .on_conflict_do_update(
+            constraint="subscriptions_user_id_url_key",
+            set_={
+                "enabled": True,
+                "auto_download": True,
+                "source": "pixiv",
+                "source_id": account_id,
+                "download_options": {"pixiv_collection": True},
+            },
+        )
+        .returning(Subscription.id)
+    )
+    return (await session.execute(stmt)).scalar_one()
+
+
 @_browse_router.delete("/user/{user_id}/collection/subscription")
 async def unsubscribe_user_collection(user_id: int, auth: dict = Depends(_member)):
     """Stop future collection updates without deleting the author gallery."""
-    url = f"https://www.pixiv.net/users/{user_id}"
     async with async_session() as session:
-        result = await session.execute(
-            delete(Subscription)
-            .where(Subscription.user_id == auth["user_id"], Subscription.url == url)
-            .returning(Subscription.id)
-        )
-        deleted_id = result.scalar_one_or_none()
+        sub = await find_account_subscription(session, auth["user_id"], "pixiv", pixiv_account_source_id(user_id))
+        deleted_id = sub.id if sub is not None else None
+        if deleted_id is not None:
+            await session.execute(delete(Subscription).where(Subscription.id == deleted_id))
         await session.commit()
     if deleted_id:
         await emit_safe(
@@ -230,7 +243,7 @@ async def list_user_collection_works(
             await session.execute(
                 select(Gallery).where(
                     Gallery.source == "pixiv",
-                    Gallery.source_id == f"user:{user_id}",
+                    Gallery.source_id == pixiv_account_source_id(user_id),
                     Gallery.created_by_user_id == auth["user_id"],
                     Gallery.deleted_at.is_(None),
                 )

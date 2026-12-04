@@ -36,6 +36,12 @@ _PIXIV_ART_RE = re.compile(r"pixiv\.net/(?:en/)?(?:artworks|i)/(\d+)")
 _PIXIV_USER_RE = re.compile(r"pixiv\.net/(?:en/)?users/(\d+)")
 
 
+def pixiv_account_source_id(user_id: int | str) -> str:
+    """The one identity of a Pixiv author: its collection gallery's ``source_id``,
+    which a subscription to that author stores as its ``source_id`` too."""
+    return f"user:{user_id}"
+
+
 class PixivSourcePlugin(SourcePlugin):
     """SourcePlugin for Pixiv illustrations and user galleries."""
 

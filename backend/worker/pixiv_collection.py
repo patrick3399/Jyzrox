@@ -20,6 +20,7 @@ from core.database import AsyncSessionLocal
 from core.events import EventType, emit_safe
 from core.redis_client import get_typed_download_delay
 from db.models import DownloadJob, Gallery, GallerySourceItem, Image, ReadProgress, Subscription
+from plugins.builtin.pixiv.source import pixiv_account_source_id
 from plugins.models import GalleryImportData
 from services.credential import get_credential
 from services.download_mode import REPAIR, effective_mode
@@ -90,7 +91,7 @@ async def _gallery_resume_anchor(session, *, user_id: int, owner_user_id: int) -
         await session.execute(
             select(Gallery.id).where(
                 Gallery.source == "pixiv",
-                Gallery.source_id == f"user:{user_id}",
+                Gallery.source_id == pixiv_account_source_id(user_id),
                 Gallery.created_by_user_id == owner_user_id,
                 Gallery.deleted_at.is_(None),
                 Gallery.download_status == "complete",
@@ -220,7 +221,7 @@ async def _finish_collection_stopped(
         async with AsyncSessionLocal() as session:
             sub = await session.get(Subscription, subscription_id)
             if sub:
-                sub.source_id = str(user_id)
+                sub.source_id = pixiv_account_source_id(user_id)
                 if not sub.name or sub.name == f"Pixiv user {user_id}":
                     sub.name = title
                 sub.last_checked_at = datetime.now(UTC)
@@ -323,7 +324,7 @@ async def pixiv_collection_job(
         await importer.ensure_gallery_from_import_data(
             GalleryImportData(
                 source="pixiv",
-                source_id=f"user:{user_id}",
+                source_id=pixiv_account_source_id(user_id),
                 title=title,
                 uploader=title,
                 artist_id=f"pixiv:{user_id}",
@@ -465,7 +466,7 @@ async def pixiv_collection_job(
             if subscription_id:
                 sub = await session.get(Subscription, subscription_id)
                 if sub:
-                    sub.source_id = str(user_id)
+                    sub.source_id = pixiv_account_source_id(user_id)
                     if not sub.name or sub.name == f"Pixiv user {user_id}":
                         sub.name = title
                     sub.last_checked_at = datetime.now(UTC)
