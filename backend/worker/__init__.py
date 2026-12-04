@@ -465,6 +465,12 @@ async def startup(ctx: dict) -> None:
     if pid_keys:
         await r.delete(*pid_keys)
     # NOTE: do NOT delete download:pause:* — paused jobs are preserved
+    # Pixiv author-sync locks hold the job id of a sync that cannot outlive
+    # this process; left behind by a hard reboot they fail the recovered
+    # delivery of that same job until their TTL expires.
+    collection_locks = [k async for k in r.scan_iter(match="pixiv:collection:lock:*")]
+    if collection_locks:
+        await r.delete(*collection_locks)
 
     await clear_subscription_check_locks(r)
 
@@ -490,6 +496,11 @@ async def startup(ctx: dict) -> None:
 
     from core.database import AsyncSessionLocal
     from db.models import DownloadJob, Gallery, Subscription
+
+    # Jobs the running-job pass already re-delivered. They are committed as
+    # `queued` before the stale-queued pass reads queued rows, so that pass must
+    # skip them or each recovered job runs twice.
+    redelivered_ids: set = set()
 
     async with AsyncSessionLocal() as session:
         # Recovery: running → queued (re-enqueue, not fail)
@@ -540,6 +551,7 @@ async def startup(ctx: dict) -> None:
                         job.status = "queued"
                         job.error = None
                         job.finished_at = None
+                        redelivered_ids.add(job.id)
                         recovery_counts["running_retried"] += 1
                         logger.info("Re-enqueued recovered running job %s (retry=%d)", job.id, job.retry_count)
                     except Exception as exc:
@@ -557,9 +569,13 @@ async def startup(ctx: dict) -> None:
             logger.info("Recovered %d stale running jobs from previous worker session", len(running_jobs))
 
         # Re-enqueue stale "queued" jobs that survived a crash
-        stale_queued = (
-            (await session.execute(select(DownloadJob).where(DownloadJob.status == "queued"))).scalars().all()
-        )
+        stale_queued = [
+            job
+            for job in (await session.execute(select(DownloadJob).where(DownloadJob.status == "queued")))
+            .scalars()
+            .all()
+            if job.id not in redelivered_ids
+        ]
         if stale_queued:
             for job in stale_queued:
                 job.admission_token = None

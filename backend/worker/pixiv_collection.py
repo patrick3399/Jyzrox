@@ -269,18 +269,34 @@ async def pixiv_collection_job(
         # without creating a gallery shell.
         return await finalize_stopped_job(ctx, db_job_id)
 
-    await _set_job_status(db_job_id, "running")
-    credential = await get_credential("pixiv")
-    token = credential if isinstance(credential, str) else (credential or {}).get("refresh_token", "")
-    if not token:
-        await _set_job_status(db_job_id, "failed", "Pixiv credentials not configured")
-        return {"status": "failed", "error": "Pixiv credentials not configured"}
-
     redis = ctx["redis"]
     lock_key = f"pixiv:collection:lock:{owner_user_id}:{user_id}"
     if not await redis.set(lock_key, db_job_id, nx=True, ex=settings.download_job_timeout):
-        await _set_job_status(db_job_id, "failed", "Author collection sync already active")
+        if await redis.get(lock_key) in (db_job_id, db_job_id.encode()):
+            # Another delivery of this same job holds the lock and is syncing;
+            # the row is its to settle. Worker startup clears locks, so a lock
+            # with this id is never left over from a dead execution.
+            logger.info("[pixiv_collection] duplicate delivery of active job %s ignored", db_job_id)
+            return {"status": "ignored", "reason": "duplicate delivery"}
+        # Another job syncs this author. Fail this row only while it is still
+        # waiting, never over a status something else has written.
+        await _set_job_status(
+            db_job_id, "failed", "Author collection sync already active", required_current_status="queued"
+        )
         return {"status": "failed", "error": "sync already active"}
+
+    # Claim the row like the admission path does: a delivery that finds it no
+    # longer queued (already claimed, cancelled or finished) must not run.
+    if not await _set_job_status(db_job_id, "running", required_current_status="queued"):
+        await redis.delete(lock_key)
+        logger.info("[pixiv_collection] job %s is no longer queued; delivery ignored", db_job_id)
+        return {"status": "ignored", "reason": "not queued"}
+    credential = await get_credential("pixiv")
+    token = credential if isinstance(credential, str) else (credential or {}).get("refresh_token", "")
+    if not token:
+        await redis.delete(lock_key)
+        await _set_job_status(db_job_id, "failed", "Pixiv credentials not configured")
+        return {"status": "failed", "error": "Pixiv credentials not configured"}
 
     source_url = f"https://www.pixiv.net/users/{user_id}"
     target_dir = Path(settings.data_gallery_path) / "pixiv" / f"user_{user_id}"
