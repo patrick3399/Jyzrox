@@ -50,6 +50,7 @@ async def work_outline(work: str, _: dict = Depends(require_auth)):
 
 
 def _lint_file(repo: str, path: str) -> list[dict]:
+    novel_fs.safe_repo_path(repo, path)  # .md only; read_file also accepts .txt
     return novel_format.check_text(novel_fs.read_file(repo, path), category=novel_fs.classify_path(path))
 
 

@@ -1,7 +1,7 @@
 'use client'
 
 import { createElement, useCallback, useMemo, type ReactNode } from 'react'
-import ReactMarkdown, { type Components } from 'react-markdown'
+import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Pencil } from 'lucide-react'
 import { remarkWikilink } from './remarkWikilink'
@@ -9,6 +9,7 @@ import { remarkEntityLinks } from './remarkEntityLinks'
 import { useLongPress } from '@/hooks/useLongPress'
 import { t } from '@/lib/i18n'
 import type { NovelAct } from '@/lib/api'
+import { novelAssetUrl, resolveNovelAssetPath } from '@/lib/novelAsset'
 import { BlockEditor, type BlockRange } from './MarkdownBlockEditor'
 
 export type { BlockRange }
@@ -179,7 +180,20 @@ export function MarkdownView({
       return Heading
     }
 
+    const Img = ({ src, alt }: { src?: string | Blob; alt?: string }) => {
+      const resolved = typeof src === 'string' ? resolveNovelAssetPath(path, src) : null
+      if (!resolved) return <span>{alt ?? ''}</span>
+      return (
+        <img
+          src={novelAssetUrl(resolved)}
+          alt={alt ?? ''}
+          loading="lazy"
+          style={{ maxWidth: '100%', height: 'auto' }}
+        />
+      )
+    }
     return {
+      img: Img,
       h1: heading('h1'),
       h2: heading('h2'),
       h3: heading('h3'),
@@ -232,7 +246,11 @@ export function MarkdownView({
       className={editable ? 'novel-markdown novel-editable' : 'novel-markdown'}
       {...(editable ? longPress : {})}
     >
-      <ReactMarkdown remarkPlugins={remarkPlugins} components={components}>
+      <ReactMarkdown
+        remarkPlugins={remarkPlugins}
+        components={components}
+        urlTransform={(url, key) => (key === 'src' ? url : defaultUrlTransform(url))}
+      >
         {source}
       </ReactMarkdown>
     </div>

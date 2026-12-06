@@ -36,6 +36,12 @@ export default function NovelChapterPage() {
     api.novels.listChapters(w),
   )
 
+  // Shares the Reader's SWR key, so this costs no extra request.
+  const { data: file } = useSWR(path ? ['novel-file', path] : null, ([, p]) =>
+    api.novels.readFile(p as string),
+  )
+  const readOnly = file?.editable === false
+
   const { prev, next } = useMemo(() => {
     const chapters = data?.chapters ?? []
     const idx = chapters.findIndex((c) => c.path === path)
@@ -71,7 +77,7 @@ export default function NovelChapterPage() {
               {t('novels.history')}
             </Button>
           )}
-          {path && view !== 'edit' && (
+          {path && view !== 'edit' && !readOnly && (
             <Button
               variant="secondary"
               size="sm"
@@ -83,7 +89,7 @@ export default function NovelChapterPage() {
               {t('novels.format')}
             </Button>
           )}
-          {canEdit && view !== 'edit' && path && (
+          {canEdit && !readOnly && view !== 'edit' && path && (
             <Button
               variant="secondary"
               size="sm"
@@ -111,11 +117,11 @@ export default function NovelChapterPage() {
           onCancel={() => setView('read')}
         />
       ) : view === 'history' ? (
-        <HistoryPanel path={path} canEdit={canEdit} />
+        <HistoryPanel path={path} canEdit={canEdit && !readOnly} />
       ) : view === 'format' ? (
         <FormatPanel path={path} canEdit={canEdit} />
       ) : (
-        <Reader path={path} canEdit={canEdit} />
+        <Reader path={path} canEdit={canEdit && !readOnly} />
       )}
 
       <div className="mt-6 mb-[var(--fab-offset)] flex items-center justify-between">

@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import text
 
@@ -84,6 +85,7 @@ async def list_work_files_ep(work: str, category: str = Query(...), _: dict = De
 async def read_file(path: str = Query(...), _: dict = Depends(require_auth)):
     try:
         content = novel_fs.read_file(_repo(), path)
+        editable = path.lower().endswith(".md")
     except novel_fs.NovelPathError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except FileNotFoundError:
@@ -92,9 +94,31 @@ async def read_file(path: str = Query(...), _: dict = Depends(require_auth)):
         "path": path,
         "content": content,
         "base_sha": await novel_git.head_sha(_repo()),
-        "acts": novel_fs.parse_acts(content),
-        "backlinks": novel_fs.parse_backlinks(content),
+        "editable": editable,
+        "acts": novel_fs.parse_acts(content) if editable else [],
+        "backlinks": novel_fs.parse_backlinks(content) if editable else [],
     }
+
+
+@router.get("/asset")
+async def read_asset(path: str = Query(...), _: dict = Depends(require_auth)):
+    """A work illustration (`<work>/images/<file>`), image types only."""
+
+    def _resolve():
+        p = novel_fs.safe_asset_path(_repo(), path)
+        return p if p.is_file() else None
+
+    try:
+        resolved = await asyncio.to_thread(_resolve)
+    except novel_fs.NovelPathError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if resolved is None:
+        raise HTTPException(status_code=404, detail="not found")
+    return FileResponse(
+        resolved,
+        media_type=novel_fs.asset_media_type(resolved),
+        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=3600"},
+    )
 
 
 @router.get("/search")
@@ -106,7 +130,7 @@ async def search(q: str = Query(..., min_length=1), _: dict = Depends(require_au
 async def file_history(path: str = Query(...), _: dict = Depends(require_auth)):
     repo = _repo()
     try:
-        novel_fs.safe_repo_path(repo, path)
+        novel_fs.safe_repo_path(repo, path, suffixes=novel_fs.READ_SUFFIXES)
         return {"commits": await novel_git.log_file(repo, path)}
     except novel_fs.NovelPathError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -124,7 +148,7 @@ async def file_diff(
     """Diff of `rev` against its parent, or against `base` when given."""
     repo = _repo()
     try:
-        novel_fs.safe_repo_path(repo, path)
+        novel_fs.safe_repo_path(repo, path, suffixes=novel_fs.READ_SUFFIXES)
         return {"diff": await novel_git.diff_file(repo, path, rev, base=base)}
     except novel_fs.NovelPathError as e:
         raise HTTPException(status_code=400, detail=str(e))

@@ -5,6 +5,8 @@ export interface NovelWork {
 export interface NovelChapter {
   path: string
   name: string
+  /** First-line chapter title (e.g. `第一章：標題`), null when absent. */
+  title?: string | null
   /** Whitespace-excluded character count of the body (not the byte size). */
   chars: number
   /** Authored one-liner from the file's `summary:` frontmatter, if any. */
@@ -29,6 +31,8 @@ export interface NovelFile {
   base_sha: string
   acts: NovelAct[]
   backlinks: string[]
+  /** False for read-only reference files (.txt). Missing = editable (older API). */
+  editable?: boolean
 }
 export interface NovelSearchHit {
   path: string

@@ -52,7 +52,16 @@ export default function NovelNotePage() {
           <EmptyState icon={FileText} title={t('novels.noteNotFound')} />
         ) : (
           <>
-            <MarkdownView content={file.content} acts={file.acts} />
+            {file.editable === false ? (
+              <pre
+                data-testid="note-plain-text"
+                className="novel-markdown overflow-x-auto whitespace-pre-wrap"
+              >
+                {file.content}
+              </pre>
+            ) : (
+              <MarkdownView content={file.content} acts={file.acts} path={notePath} />
+            )}
             <section className="mt-8">
               <h2 className="mb-3 text-lg font-semibold text-vault-text">
                 {t('novels.appearances')}

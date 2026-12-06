@@ -198,6 +198,8 @@ export function Reader({ path, canEdit = false }: { path: string; canEdit?: bool
     return <p className="py-10 text-center text-vault-text-muted">{t('novels.loadFailed')}</p>
 
   const themeStyle = THEME_STYLES[prefs.theme]
+  // Read-only reference files (.txt) render as preformatted text, never markdown.
+  const readOnly = data.editable === false
 
   return (
     <div className="flex flex-col gap-4 lg:flex-row">
@@ -228,16 +230,18 @@ export function Reader({ path, canEdit = false }: { path: string; canEdit?: bool
       <div className="order-1 min-w-0 flex-1 lg:order-2">
         <div className="mb-4 flex items-center justify-between gap-2">
           <ReaderSettings prefs={prefs} onChange={persistPrefs} />
-          <Button
-            variant="secondary"
-            size="sm"
-            className="shrink-0 text-xs"
-            aria-pressed={viewMode === 'raw'}
-            onClick={toggleViewMode}
-          >
-            {viewMode === 'raw' ? <Eye className="size-3" /> : <Code className="size-3" />}
-            {viewMode === 'raw' ? t('novels.viewRendered') : t('novels.viewRaw')}
-          </Button>
+          {!readOnly && (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="shrink-0 text-xs"
+              aria-pressed={viewMode === 'raw'}
+              onClick={toggleViewMode}
+            >
+              {viewMode === 'raw' ? <Eye className="size-3" /> : <Code className="size-3" />}
+              {viewMode === 'raw' ? t('novels.viewRendered') : t('novels.viewRaw')}
+            </Button>
+          )}
         </div>
         <article
           data-theme={prefs.theme}
@@ -249,7 +253,7 @@ export function Reader({ path, canEdit = false }: { path: string; canEdit?: bool
             fontSize: `${prefs.fontSize}px`,
           }}
         >
-          {viewMode === 'raw' ? (
+          {readOnly || viewMode === 'raw' ? (
             <pre className="overflow-x-auto whitespace-pre-wrap font-mono text-sm">
               {data.content}
             </pre>
@@ -257,7 +261,7 @@ export function Reader({ path, canEdit = false }: { path: string; canEdit?: bool
             <MarkdownView
               content={data.content}
               acts={data.acts}
-              editable={canEdit}
+              editable={canEdit && !readOnly}
               path={path}
               baseSha={data.base_sha}
               editingRange={editingRange}
