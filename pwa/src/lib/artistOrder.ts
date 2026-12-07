@@ -7,48 +7,21 @@
 import { defaultSortDirection } from '@/lib/queryParser'
 import type { ArtistOrder, ArtistSort } from '@/lib/types'
 
-// Predates the order covering the galleries grid; kept so stored choices survive.
-const STORAGE_KEY = 'artist_images_order'
+export const ARTIST_SORTS: readonly ArtistSort[] = ['added_at', 'posted_at', 'title']
 
-export const ARTIST_SORTS: readonly ArtistSort[] = ['posted_at', 'title', 'added_at']
-
-const DEFAULT_ARTIST_SORT: ArtistSort = 'posted_at'
+// Account galleries (and local ones) have no posted date, so import time is the default.
+const DEFAULT_ARTIST_SORT: ArtistSort = 'added_at'
 
 /**
- * Validate untrusted values (URL, storage). An invalid sort falls back to posted
- * date, an invalid direction to the default of the resulting sort.
+ * Validate the order in a reader URL; with no arguments, the default order. An
+ * invalid sort falls back to date added, an invalid direction to the default of
+ * the resulting sort.
  */
-export function parseArtistOrder(sort: unknown, dir: unknown): ArtistOrder {
+export function parseArtistOrder(sort?: unknown, dir?: unknown): ArtistOrder {
   const parsedSort = ARTIST_SORTS.find((value) => value === sort) ?? DEFAULT_ARTIST_SORT
   return {
     sort: parsedSort,
     dir: dir === 'asc' || dir === 'desc' ? dir : defaultSortDirection(parsedSort),
-  }
-}
-
-/** The raw stored string, so that it is a stable `useSyncExternalStore` snapshot. */
-export function readStoredArtistOrder(): string | null {
-  try {
-    return localStorage.getItem(STORAGE_KEY)
-  } catch {
-    return null
-  }
-}
-
-export function parseStoredArtistOrder(raw: string | null): ArtistOrder {
-  try {
-    const stored = JSON.parse(raw ?? 'null') as Partial<ArtistOrder> | null
-    return parseArtistOrder(stored?.sort, stored?.dir)
-  } catch {
-    return parseArtistOrder(null, null)
-  }
-}
-
-export function storeArtistOrder(order: ArtistOrder): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(order))
-  } catch {
-    // Storage unavailable (private mode / quota): the choice just does not persist.
   }
 }
 

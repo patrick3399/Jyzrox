@@ -125,13 +125,13 @@ describe('artist reader order', () => {
   })
 
   it.each([
-    ['no order in the URL', '', 'posted_at', 'desc'],
-    ['the removed newest sort in the URL', 'sort=newest', 'posted_at', 'desc'],
-    ['unknown values in the URL', 'sort=bogus&dir=sideways', 'posted_at', 'desc'],
+    ['no order in the URL', '', 'added_at', 'desc'],
+    ['the removed newest sort in the URL', 'sort=newest', 'added_at', 'desc'],
+    ['unknown values in the URL', 'sort=bogus&dir=sideways', 'added_at', 'desc'],
     ['a title sort with no dir', 'sort=title', 'title', 'asc'],
     ['a title sort with an invalid dir', 'sort=title&dir=nope', 'title', 'asc'],
     ['an added_at sort with an invalid dir', 'sort=added_at&dir=nope', 'added_at', 'desc'],
-    ['only a valid dir in the URL', 'sort=nope&dir=asc', 'posted_at', 'asc'],
+    ['only a valid dir in the URL', 'sort=nope&dir=asc', 'added_at', 'asc'],
   ])('falls back to the defaults with %s', async (_label, search, sort, dir) => {
     h.search = search
 

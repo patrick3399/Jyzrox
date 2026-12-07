@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useSyncExternalStore } from 'react'
+import { useState, useEffect } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { Grid, Image as ImageIcon, BookOpen, Users, Heart, Download } from 'lucide-react'
 import { BackButton } from '@/components/BackButton'
@@ -24,14 +24,7 @@ import { toast } from 'sonner'
 import { PageContainer } from '@/components/layout/PageContainer'
 import { Button } from '@/components/ui/button'
 import { sourceColorClass, sourceDisplayName } from '@/lib/sourceStyle'
-import {
-  ARTIST_SORTS,
-  artistReaderHref,
-  parseArtistOrder,
-  parseStoredArtistOrder,
-  readStoredArtistOrder,
-  storeArtistOrder,
-} from '@/lib/artistOrder'
+import { ARTIST_SORTS, artistReaderHref, parseArtistOrder } from '@/lib/artistOrder'
 import type { ArtistOrder, ArtistSort } from '@/lib/types'
 
 function getGalleryColCount() {
@@ -61,24 +54,6 @@ function keepKeysInControl(e: React.KeyboardEvent) {
   if (e.key === 'Enter' || e.key.startsWith('Arrow')) e.stopPropagation()
 }
 
-// The stored order is only read, never watched: this page is its only writer.
-const subscribeToNothing = () => () => {}
-
-/** The viewer's artist page order, remembered in localStorage. */
-function useArtistOrder() {
-  // The server snapshot is "nothing stored", so hydration matches the server
-  // HTML and the stored order is applied right after it.
-  const stored = useSyncExternalStore(subscribeToNothing, readStoredArtistOrder, () => null)
-  // Held in state too, so a choice still applies when storage cannot be written.
-  const [chosen, setChosen] = useState<ArtistOrder | null>(null)
-  const order = chosen ?? parseStoredArtistOrder(stored)
-  const setOrder = (next: ArtistOrder) => {
-    setChosen(next)
-    storeArtistOrder(next)
-  }
-  return [order, setOrder] as const
-}
-
 function ArtistDetailPageInner() {
   useLocale()
   const router = useRouter()
@@ -88,7 +63,8 @@ function ArtistDetailPageInner() {
 
   const [activeTab, setActiveTab] = useState<ViewTab>('galleries')
   const [imagePage, setImagePage] = useState(0)
-  const [order, setOrder] = useArtistOrder()
+  // Not remembered: every visit starts from the default order.
+  const [order, setOrder] = useState<ArtistOrder>(() => parseArtistOrder())
   const [colCount, setColCount] = useState(getGalleryColCount)
 
   useEffect(() => {

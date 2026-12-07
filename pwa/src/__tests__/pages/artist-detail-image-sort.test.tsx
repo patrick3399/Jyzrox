@@ -3,18 +3,14 @@
  *
  * The page offered newest/oldest and opened the reader without any order, while
  * the reader loaded its own hard-coded one, so a clicked thumbnail could open a
- * different image. The order is also remembered in localStorage.
+ * different image. The order is not remembered: each visit starts at the default.
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { useEffect } from 'react'
-import { act, fireEvent, render, screen } from '@testing-library/react'
-import { hydrateRoot } from 'react-dom/client'
-import { renderToString } from 'react-dom/server'
+import { fireEvent, render, screen } from '@testing-library/react'
 
 import ArtistDetailPage from '@/app/artists/[artistId]/page'
-
-const STORAGE_KEY = 'artist_images_order'
 
 const h = vi.hoisted(() => ({
   push: vi.fn(),
@@ -117,7 +113,6 @@ function goToSecondImagePage() {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  localStorage.clear()
   h.useInfiniteLibraryGalleries.mockReturnValue(galleriesResponse)
   h.useArtistImages.mockReturnValue({
     data: imagesResponse,
@@ -126,35 +121,31 @@ beforeEach(() => {
   })
 })
 
-afterEach(() => {
-  vi.restoreAllMocks()
-})
-
 describe('artist order controls', () => {
-  it('offers posted date, title and date added, defaulting to posted date newest first', () => {
+  it('lists date added first, then posted date and title, defaulting to date added newest first', () => {
     renderImagesTab()
 
     expect(Array.from(sortSelect().options, (o) => [o.value, o.textContent])).toEqual([
+      ['added_at', 'artists.sortDateAdded'],
       ['posted_at', 'artists.sortPostedDate'],
       ['title', 'artists.sortTitle'],
-      ['added_at', 'artists.sortDateAdded'],
     ])
-    expect(sortSelect().value).toBe('posted_at')
+    expect(sortSelect().value).toBe('added_at')
     expect(directionButton()).toHaveTextContent('↓')
     expect(directionButton()).toHaveAttribute('title', 'library.sortDescending')
-    expect(lastParams()).toEqual({ page: 0, limit: 40, sort: 'posted_at', dir: 'desc' })
+    expect(lastParams()).toEqual({ page: 0, limit: 40, sort: 'added_at', dir: 'desc' })
   })
 
   it('is shown on the default galleries tab and orders that grid by default', () => {
     render(<ArtistDetailPage />)
 
     expect(screen.getByTestId('gallery-grid')).toBeInTheDocument()
-    expect(sortSelect().value).toBe('posted_at')
+    expect(sortSelect().value).toBe('added_at')
     expect(directionButton()).toHaveTextContent('↓')
     expect(lastGalleryParams()).toEqual({
       artist: 'pixiv:42',
       limit: 48,
-      sort: 'posted_at',
+      sort: 'added_at',
       dir: 'desc',
     })
   })
@@ -231,7 +222,7 @@ describe('artist order controls', () => {
 
     fireEvent.click(directionButton())
 
-    expect(lastParams()).toEqual({ page: 0, limit: 40, sort: 'posted_at', dir: 'asc' })
+    expect(lastParams()).toEqual({ page: 0, limit: 40, sort: 'added_at', dir: 'asc' })
     expect(directionButton()).toHaveTextContent('↑')
     expect(directionButton()).toHaveAttribute('title', 'library.sortAscending')
 
@@ -304,7 +295,7 @@ describe('artist page reader links', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'artists.readAll' }))
 
-    expect(h.push).toHaveBeenCalledWith('/reader/artist/pixiv%3A42?sort=posted_at&dir=desc')
+    expect(h.push).toHaveBeenCalledWith('/reader/artist/pixiv%3A42?sort=added_at&dir=desc')
   })
 
   it('Read all from the galleries tab carries the selected order', () => {
@@ -319,97 +310,26 @@ describe('artist page reader links', () => {
 
   it('a thumbnail carries the same order plus its position across image pages', () => {
     renderImagesTab()
-    fireEvent.change(sortSelect(), { target: { value: 'added_at' } })
+    fireEvent.change(sortSelect(), { target: { value: 'posted_at' } })
     fireEvent.click(directionButton())
     goToSecondImagePage()
 
     fireEvent.click(screen.getAllByTitle('artists.fromGallery')[2])
 
-    expect(h.push).toHaveBeenCalledWith('/reader/artist/pixiv%3A42?sort=added_at&dir=asc&start=43')
+    expect(h.push).toHaveBeenCalledWith('/reader/artist/pixiv%3A42?sort=posted_at&dir=asc&start=43')
   })
 })
 
-describe('artist images order persistence', () => {
-  it('remembers the chosen order across visits', () => {
+describe('artist order is not remembered', () => {
+  it('starts the next visit from the default order after another one was chosen', () => {
     const first = renderImagesTab()
     fireEvent.change(sortSelect(), { target: { value: 'title' } })
-    fireEvent.click(directionButton())
     first.unmount()
 
     renderImagesTab()
 
-    expect(sortSelect().value).toBe('title')
-    expect(directionButton()).toHaveTextContent('↓')
-    expect(lastParams()).toMatchObject({ sort: 'title', dir: 'desc' })
-    expect(lastGalleryParams()).toMatchObject({ sort: 'title', dir: 'desc' })
-  })
-
-  it.each([
-    ['title', 'asc'],
-    ['added_at', 'desc'],
-    ['posted_at', 'desc'],
-  ])('uses the default direction of a stored %s sort whose dir is invalid', (sort, dir) => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ sort, dir: 'sideways' }))
-
-    render(<ArtistDetailPage />)
-
-    expect(lastGalleryParams()).toMatchObject({ sort, dir })
-  })
-
-  it.each([
-    ['unparsable text', 'not json'],
-    ['a JSON null', 'null'],
-    ['a bare string', '"title"'],
-    ['unknown values', JSON.stringify({ sort: 'newest', dir: 'sideways' })],
-  ])('ignores a stored value holding %s', (_label, stored) => {
-    localStorage.setItem(STORAGE_KEY, stored)
-
-    renderImagesTab()
-
-    expect(sortSelect().value).toBe('posted_at')
-    expect(lastParams()).toMatchObject({ sort: 'posted_at', dir: 'desc' })
-  })
-
-  it('still works when reading and writing localStorage both throw', () => {
-    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
-      throw new Error('SecurityError')
-    })
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new Error('QuotaExceededError')
-    })
-
-    renderImagesTab()
-    fireEvent.change(sortSelect(), { target: { value: 'title' } })
-    fireEvent.click(directionButton())
-
-    expect(sortSelect().value).toBe('title')
-    expect(lastParams()).toMatchObject({ sort: 'title', dir: 'desc' })
-  })
-
-  it('hydrates the server HTML without a mismatch, then applies the stored order', async () => {
-    const serverHtml = renderToString(<ArtistDetailPage />)
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ sort: 'title', dir: 'desc' }))
-    const container = document.createElement('div')
-    container.innerHTML = serverHtml
-    document.body.appendChild(container)
-    const recoverableErrors: unknown[] = []
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-    h.useArtistImages.mockClear()
-
-    let root: ReturnType<typeof hydrateRoot> | undefined
-    await act(async () => {
-      root = hydrateRoot(container, <ArtistDetailPage />, {
-        onRecoverableError: (error) => recoverableErrors.push(error),
-      })
-    })
-
-    // The hydration pass must match the server, which cannot see localStorage.
-    expect(h.useArtistImages.mock.calls[0][1]).toMatchObject({ sort: 'posted_at', dir: 'desc' })
-    expect(lastParams()).toMatchObject({ sort: 'title', dir: 'desc' })
-    expect(recoverableErrors).toEqual([])
-    expect(consoleError).not.toHaveBeenCalled()
-
-    act(() => root?.unmount())
-    container.remove()
+    expect(sortSelect().value).toBe('added_at')
+    expect(lastParams()).toMatchObject({ sort: 'added_at', dir: 'desc' })
+    expect(lastGalleryParams()).toMatchObject({ sort: 'added_at', dir: 'desc' })
   })
 })
