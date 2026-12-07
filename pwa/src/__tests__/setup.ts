@@ -1,8 +1,7 @@
-import { expect, afterEach, vi } from 'vitest'
+import { afterEach, vi } from 'vitest'
 import { cleanup } from '@testing-library/react'
-import * as matchers from '@testing-library/jest-dom/matchers'
-
-expect.extend(matchers)
+// Registers the matchers and their types (jest-dom 8 supports vitest 5 only).
+import '@testing-library/jest-dom/vitest'
 
 // The browser build starts with no dictionary until LocaleProvider loads one.
 // Tests render without that provider and assert on the English strings.

@@ -106,8 +106,9 @@ describe('VirtualGrid first paint', () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
     observer.disconnect()
 
-    expect(painted[0]).toBe('repeat(8, minmax(0, 1fr))')
-    expect(painted).not.toContain('repeat(10, minmax(0, 1fr))')
+    // jsdom 31 serializes the 0 length as 0px, as browsers do.
+    expect(painted[0]).toBe('repeat(8, minmax(0px, 1fr))')
+    expect(painted).not.toContain('repeat(10, minmax(0px, 1fr))')
     // The parent must end up with the measured count, not the guess.
     expect(onColCountChange).toHaveBeenLastCalledWith(8)
   })
@@ -131,7 +132,7 @@ describe('VirtualGrid first paint', () => {
     await waitFor(() => expect(onColCountChange).toHaveBeenCalled())
     await new Promise((resolve) => setTimeout(resolve, 20))
     const grid = host.querySelector<HTMLElement>('[style*="grid-template-columns"]')
-    expect(grid?.style.gridTemplateColumns).toBe('repeat(10, minmax(0, 1fr))')
+    expect(grid?.style.gridTemplateColumns).toBe('repeat(10, minmax(0px, 1fr))')
     expect(onColCountChange).toHaveBeenLastCalledWith(10)
   })
 })
