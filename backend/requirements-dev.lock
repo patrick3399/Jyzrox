@@ -46,11 +46,11 @@ cloudscraper==1.2.71
     # via pixivpy3
 coverage[toml]==7.18.0
     # via pytest-cov
-croniter==6.2.4
+croniter==7.0.0
     # via
     #   -r requirements.txt
     #   saq
-cryptography==50.0.2
+cryptography==51.0.1
     # via -r requirements.txt
 curl-cffi==0.17.0
     # via -r requirements.txt
@@ -68,7 +68,7 @@ httpcore==1.0.9
     # via httpx
 httptools==0.9.0
     # via uvicorn
-httpx==0.28.1
+httpx==0.29.0
     # via
     #   -r requirements-dev.txt
     #   -r requirements.txt
@@ -95,7 +95,7 @@ numpy==2.5.5
     #   scipy
 opencc-python-reimplemented==0.1.7
     # via -r requirements.txt
-opencv-python-headless==4.13.0.92
+opencv-python-headless==5.1.0.95
     # via -r requirements.txt
 opentelemetry-api==1.46.1
     # via fastapi
@@ -155,7 +155,7 @@ pytest-cov==7.1.0
     # via -r requirements-dev.txt
 pytest-mock==3.17.0
     # via -r requirements-dev.txt
-python-dateutil==2.9.0.post0
+python-dateutil==4.0.0
     # via croniter
 python-dotenv==1.2.4
     # via
@@ -186,9 +186,7 @@ saq[redis]==0.26.5
     # via -r requirements.txt
 scipy==1.18.1
     # via imagehash
-six==1.17.0
-    # via python-dateutil
-soupsieve==2.10
+soupsieve==4.1.4
     # via beautifulsoup4
 sqlalchemy[asyncio]==2.1.10
     # via
@@ -216,6 +214,8 @@ typing-inspection==0.4.5
     #   fastapi
     #   pydantic
     #   pydantic-settings
+tzdata==2026.6
+    # via python-dateutil
 urllib3==2.8.0
     # via
     #   pixivpy3
@@ -224,13 +224,13 @@ uvicorn[standard]==0.55.0
     # via -r requirements.txt
 uvloop==0.23.0
     # via uvicorn
-watchdog==6.0.0
+watchdog==7.1.1
     # via
     #   -r requirements-dev.txt
     #   -r requirements.txt
 watchfiles==1.3.0
     # via uvicorn
-websockets==16.0
+websockets==17.4
     # via uvicorn
 wheel==0.48.0
     # via pip-tools
