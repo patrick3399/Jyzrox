@@ -15,10 +15,10 @@ def enq():
     mock = AsyncMock()
     with (
         patch("core.queue.enqueue", mock),
-        patch("routers.download._check_source_enabled", new_callable=AsyncMock),
+        patch("services.download_enqueue.check_source_enabled", new_callable=AsyncMock),
         patch("services.credential.get_credential", new_callable=AsyncMock, return_value=None),
         # Options are passed through untouched: these tests are about inheritance, not normalization.
-        patch("routers.download.normalize_download_options", new=AsyncMock(side_effect=lambda u, s, o: o)),
+        patch("services.download_enqueue.normalize_download_options", new=AsyncMock(side_effect=lambda u, s, o: o)),
     ):
         yield mock
 
@@ -156,3 +156,51 @@ async def test_gallery_action_requires_member_role(make_client, db_session, enq)
         resp = await ac.post(f"/api/download/galleries/{gallery.id}/action", json={"action": "repair"})
 
     assert resp.status_code == 403
+
+
+async def test_gallery_update_on_paused_subscription_returns_409_without_enqueue(client, db_session, enq):
+    """A paused subscription starts no work (ADR 0030); the gallery page must not report a check the worker skips."""
+    gallery, _sub = await _subscribed_gallery(db_session, paused_at=utc(2026, 11, 1), paused_reason="manual")
+
+    resp = await client.post(f"/api/download/galleries/{gallery.id}/action", json={"action": "update"})
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "Subscription is paused"
+    enq.assert_not_awaited()
+    assert len(await _jobs(db_session)) == 1  # only the fixture's linking job
+
+
+async def test_gallery_repair_on_paused_subscription_returns_409_without_a_job(client, db_session, enq):
+    """Repair inherits the subscription; a paused one must not get a new job past its pause."""
+    gallery, _sub = await _subscribed_gallery(db_session, paused_at=utc(2026, 11, 1), paused_reason="rate_limited")
+
+    resp = await client.post(f"/api/download/galleries/{gallery.id}/action", json={"action": "repair"})
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "Subscription is paused"
+    enq.assert_not_awaited()
+    assert len(await _jobs(db_session)) == 1
+
+
+async def test_gallery_update_on_plain_download_account_gallery_checks_its_subscription(client, db_session, enq):
+    """No subscription job ever touched this gallery, but the user subscribes to the same account."""
+    gallery = await add_gallery(
+        db_session,
+        source="weibo",
+        source_id="3802725779",
+        source_url="https://weibo.com/u/3802725779",
+        download_status="complete",
+    )
+    sub = await add_subscription(
+        db_session, url="https://weibo.cn/u/3802725779", source="weibo", source_id="3802725779"
+    )
+
+    with patch(
+        "services.download_mode.account_gallery_key",
+        side_effect=lambda url: ("weibo", "3802725779") if "3802725779" in url else None,
+    ):
+        resp = await client.post(f"/api/download/galleries/{gallery.id}/action", json={"action": "update"})
+
+    assert resp.status_code == 200
+    assert resp.json() == {"kind": "subscription_check", "subscription_id": sub.id, "status": "queued"}
+    enq.assert_awaited_once_with("check_single_subscription", _timeout=600, sub_id=sub.id)

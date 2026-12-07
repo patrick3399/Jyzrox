@@ -14,7 +14,10 @@ import {
   SquareCheck,
   type LucideIcon,
 } from 'lucide-react'
+import { toast } from 'sonner'
 import { t } from '@/lib/i18n'
+import { copyImage } from '@/lib/clipboard'
+import { useImageFileActions } from '@/hooks/useImageFileActions'
 
 interface ImageContextMenuProps {
   open: boolean
@@ -102,37 +105,29 @@ export function ImageContextMenu({
     }
   }, [open])
 
-  // 1. Save Image — download the image
+  // Save and Share hand over the image file (see hooks/useImageFileActions).
+  const fileActions = useImageFileActions(open, imageUrl, imageName || 'image')
+
+  // 1. Save Image — on iOS via the share sheet.
   const handleSave = () => {
-    const a = document.createElement('a')
-    a.href = imageUrl
-    a.download = imageName || 'image'
-    a.click()
+    fileActions.save()
     onClose()
   }
 
-  // 2. Copy Image — use clipboard API
-  const handleCopy = async () => {
-    try {
-      const response = await fetch(imageUrl)
-      const blob = await response.blob()
-      await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })])
-    } catch {
-      // Fallback: copy URL instead
-      await navigator.clipboard.writeText(imageUrl)
-    }
+  // 2. Copy Image — the write must start inside this tap (iOS), so no await
+  // before copyImage(); see lib/clipboard.ts.
+  const handleCopy = () => {
+    const copied = copyImage(imageUrl)
     onClose()
+    copied.then(
+      () => toast.success(t('reader.imageCopied')),
+      () => toast.error(t('reader.copyImageFailed')),
+    )
   }
 
-  // 3. Share — use Web Share API
-  const handleShare = async () => {
-    if (navigator.share) {
-      try {
-        await navigator.share({ url: imageUrl })
-      } catch {
-        // User cancelled or share failed
-      }
-    }
+  // 3. Share — the file itself: media URLs need this instance's login.
+  const handleShare = () => {
+    fileActions.share()
     onClose()
   }
 
@@ -142,7 +137,7 @@ export function ImageContextMenu({
   const MENU_WIDTH = 200
   const ITEM_HEIGHT = 48
   const SEPARATOR_HEIGHT = 1
-  const hasShare = typeof navigator !== 'undefined' && !!navigator.share
+  const hasShare = fileActions.canShare
   const baseItems =
     (hasShare ? 3 : 2) +
     (onSelect ? 1 : 0) +

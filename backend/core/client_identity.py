@@ -117,3 +117,23 @@ def pixiv_app_headers() -> dict[str, str]:
         "Accept": "*/*",
         "Accept-Language": "en",
     }
+
+
+# pixiv's oauth.secure.pixiv.net/auth/token rejects requests without a valid
+# X-Client-Time/X-Client-Hash pair (HTTP 400). pixivpy3 adds them for the
+# refresh-token grant, so the app path works; the manual authorization_code
+# exchange (web OAuth, PHPSESSID cookie flow) must add them too. The secret is
+# the pixiv app's build-time constant, identical to pixivpy3's.
+_PIXIV_AUTH_HASH_SECRET = "28c1fdd170a5204386cb1313c7077b34f83e4aaf4aa829ce78c231e05b0bae2c"  # noqa: S105  # pixiv app build constant, not a credential
+
+
+def pixiv_app_token_headers() -> dict[str, str]:
+    """Pixiv app headers plus the signed X-Client-Time/Hash /auth/token needs."""
+    import hashlib
+    from datetime import UTC, datetime
+
+    headers = pixiv_app_headers()
+    local_time = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+    headers["X-Client-Time"] = local_time
+    headers["X-Client-Hash"] = hashlib.md5((local_time + _PIXIV_AUTH_HASH_SECRET).encode("utf-8")).hexdigest()
+    return headers

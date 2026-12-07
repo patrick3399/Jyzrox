@@ -442,3 +442,91 @@ class TestCheckUpdates:
         """Unauthenticated request should return 401."""
         resp = await unauthed_client.post("/api/artists/check-updates")
         assert resp.status_code == 401
+
+
+# ---------------------------------------------------------------------------
+# Artist keys: the library names an artist ``{source}:{account}``
+# ---------------------------------------------------------------------------
+
+
+async def _subscriptions(db_session):
+    rows = await db_session.execute(text("SELECT id, url, source, source_id, download_options FROM subscriptions"))
+    return rows.mappings().all()
+
+
+class TestArtistKeyRoundTrip:
+    """The artist page and the followed list both use the library artist key
+    (``pixiv:4270386``, ``facebook:nekonoikatsu``). The followed list returned
+    the bare subscription account and follow built its URL from the prefixed
+    key, so no artist ever showed as followed and follow saved a broken URL."""
+
+    async def test_list_followed_returns_library_artist_key_not_bare_subscription_account(self, client, db_session):
+        await _insert_subscription(
+            db_session, source="facebook", source_id="nekonoikatsu", url="https://www.facebook.com/nekonoikatsu"
+        )
+
+        resp = await client.get("/api/artists/followed")
+
+        assert resp.json()["artists"][0]["artist_id"] == "facebook:nekonoikatsu"
+
+    async def test_list_followed_pixiv_author_key_is_the_numeric_user_id(self, client, db_session):
+        await _insert_subscription(
+            db_session, source="pixiv", source_id="user:4270386", url="https://www.pixiv.net/users/4270386"
+        )
+
+        resp = await client.get("/api/artists/followed")
+
+        assert resp.json()["artists"][0]["artist_id"] == "pixiv:4270386"
+
+    async def test_follow_with_pixiv_artist_page_key_saves_the_author_url_and_account(self, client, db_session):
+        """``pixiv:4270386`` became ``https://www.pixiv.net/users/pixiv:4270386``."""
+        resp = await client.post("/api/artists/follow", json={"source": "pixiv", "artist_id": "pixiv:4270386"})
+
+        assert resp.status_code == 200
+        (sub,) = await _subscriptions(db_session)
+        assert sub["url"] == "https://www.pixiv.net/users/4270386"
+        assert sub["source_id"] == "user:4270386"
+        assert '"pixiv_collection": true' in sub["download_options"]
+
+    async def test_follow_with_fanbox_artist_key_saves_the_creator_url(self, client, db_session):
+        """The domain fallback built ``https://fanbox.cc/{creator}``, which is no Fanbox page."""
+        resp = await client.post("/api/artists/follow", json={"source": "fanbox", "artist_id": "fanbox:kuon-masato"})
+
+        assert resp.status_code == 200
+        (sub,) = await _subscriptions(db_session)
+        assert sub["url"] == "https://www.fanbox.cc/@kuon-masato"
+        assert sub["source_id"] == "kuon-masato"
+
+    async def test_follow_reuses_the_existing_subscription_to_the_same_account(self, client, db_session):
+        existing = await _insert_subscription(
+            db_session, source="pixiv", source_id="user:4270386", url="https://pixiv.net/users/4270386"
+        )
+
+        resp = await client.post(
+            "/api/artists/follow",
+            json={"source": "pixiv", "artist_id": "pixiv:4270386", "auto_download": True},
+        )
+
+        assert resp.json()["id"] == existing
+        subs = await _subscriptions(db_session)
+        assert [s["id"] for s in subs] == [existing]
+
+    async def test_follow_artist_without_a_followable_url_is_refused(self, client, db_session):
+        """A local folder artist has no site to check: ``https://local/AI`` was saved and failed every check."""
+        resp = await client.post("/api/artists/follow", json={"source": "local", "artist_id": "local:AI"})
+
+        assert resp.status_code == 422
+        assert await _subscriptions(db_session) == []
+
+    async def test_follow_then_list_then_unfollow_round_trips_on_the_artist_page_key(self, client, db_session):
+        artist_key = "facebook:nekonoikatsu"
+
+        assert (
+            await client.post("/api/artists/follow", json={"source": "facebook", "artist_id": artist_key})
+        ).status_code == 200
+        (sub,) = await _subscriptions(db_session)
+        assert (sub["url"], sub["source_id"]) == ("https://facebook.com/nekonoikatsu", "nekonoikatsu")
+        listed = (await client.get("/api/artists/followed")).json()["artists"]
+        assert [a["artist_id"] for a in listed] == [artist_key]
+        assert (await client.delete(f"/api/artists/follow/{artist_key}?source=facebook")).status_code == 200
+        assert await _subscriptions(db_session) == []

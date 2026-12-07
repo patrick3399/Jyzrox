@@ -226,3 +226,94 @@ async def test_author_collection_gallery_is_created_uncategorized_not_with_sourc
     assert created[0].source == "pixiv"
     assert created[0].source_id == "user:1960050"
     assert created[0].category == ""
+
+
+def _lock_redis(*, acquired: bool, holder: str | None):
+    stored = holder.encode() if holder is not None else None
+    return SimpleNamespace(
+        set=AsyncMock(return_value=acquired),
+        get=AsyncMock(return_value=stored),
+        delete=AsyncMock(),
+    )
+
+
+async def _run_collection_job(redis, set_status: AsyncMock, credential: AsyncMock | None = None):
+    from contextlib import asynccontextmanager
+
+    from worker.pixiv_collection import pixiv_collection_job
+
+    @asynccontextmanager
+    async def _session():
+        yield SimpleNamespace()
+
+    with (
+        patch("worker.pixiv_collection.get_credential", credential or AsyncMock(return_value="token")),
+        patch("worker.pixiv_collection._set_job_status", set_status),
+        patch("worker.pixiv_collection.AsyncSessionLocal", _session),
+        patch("worker.pixiv_collection.PixivClient", side_effect=AssertionError("must not sync")),
+    ):
+        return await pixiv_collection_job(
+            {"redis": redis},
+            user_id=4270386,
+            owner_user_id=7,
+            db_job_id=_JOB_ID,
+        )
+
+
+_JOB_ID = "00000000-0000-0000-0000-0000000000aa"
+
+
+@pytest.mark.asyncio
+async def test_duplicate_delivery_of_the_running_sync_leaves_its_row_untouched():
+    """The author lock is held by this same job: another delivery of it is
+    already syncing. Marking the shared row failed hid a live download."""
+    redis = _lock_redis(acquired=False, holder=_JOB_ID)
+    set_status = AsyncMock(return_value=True)
+
+    result = await _run_collection_job(redis, set_status)
+
+    assert result["status"] == "ignored"
+    set_status.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_lock_held_by_another_job_fails_only_a_row_that_is_still_queued():
+    redis = _lock_redis(acquired=False, holder="00000000-0000-0000-0000-0000000000bb")
+    set_status = AsyncMock(return_value=True)
+
+    result = await _run_collection_job(redis, set_status)
+
+    assert result["status"] == "failed"
+    set_status.assert_awaited_once_with(
+        _JOB_ID, "failed", "Author collection sync already active", required_current_status="queued"
+    )
+    redis.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_delivery_for_a_row_no_longer_queued_does_not_run_or_rewrite_it():
+    """A late duplicate (the row is already running, done or cancelled) must not
+    claim the row or re-run the sync; it gives the lock back."""
+    redis = _lock_redis(acquired=True, holder=_JOB_ID)
+    set_status = AsyncMock(return_value=False)
+    credential = AsyncMock(return_value="token")
+
+    result = await _run_collection_job(redis, set_status, credential)
+
+    assert result["status"] == "ignored"
+    set_status.assert_awaited_once_with(_JOB_ID, "running", required_current_status="queued")
+    credential.assert_not_awaited()
+    redis.delete.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_missing_credentials_release_the_author_lock():
+    redis = _lock_redis(acquired=True, holder=_JOB_ID)
+    set_status = AsyncMock(return_value=True)
+
+    result = await _run_collection_job(redis, set_status, AsyncMock(return_value=None))
+
+    assert result["status"] == "failed"
+    set_status.assert_any_await(_JOB_ID, "failed", "Pixiv credentials not configured")
+    redis.delete.assert_awaited_once()

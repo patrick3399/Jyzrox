@@ -1,17 +1,37 @@
 """Filesystem access for the novel module — all path-traversal guards live here.
 
-Only `.md` files strictly inside the repo root are ever exposed. Resolution is
-symlink-aware: the resolved real path must remain within the resolved root.
+Only `.md` files (plus read-only `.txt` reference material and the work's
+`images/` pictures) strictly inside the repo root are ever exposed. Resolution
+is symlink-aware: the resolved real path must remain within the resolved root.
 """
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
-_WIKILINK = re.compile(r"\[\[([^\]|#]+)")
-_ACT = re.compile(r"^### +(.*)$")
+from services.novel_frontmatter import parse_frontmatter as parse_frontmatter
+from services.novel_frontmatter import set_frontmatter_value as set_frontmatter_value
+from services.novel_text import parse_acts as parse_acts
+from services.novel_text import parse_backlinks as parse_backlinks
+
 _RESERVED_DIRS = {"設定"}
+# Writable corpus files are `.md` only. `.txt` research material (transcripts,
+# AI drafts) is readable but never writable, so read-side callers opt in.
+READ_SUFFIXES = (".md", ".txt")
+_WRITE_SUFFIXES = (".md",)
+# Plot illustrations: `<work>/images/<file>`. No SVG — it is a script vector.
+_IMAGE_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".avif": "image/avif",
+}
+# Plain first prose line of a chapter: `第N章` or `第N章：標題` (digits or CJK numerals).
+_CHAPTER_TITLE = re.compile(r"^第(?:\d+|[零〇一二三四五六七八九十百千兩两]+)章(?:\s*[:：].*)?$")
 _H1 = re.compile(r"^#\s+(.*)$", re.MULTILINE)
 _WS = re.compile(r"\s+")
 
@@ -53,10 +73,18 @@ def _setting_dir_category(stem: str) -> str:
 
 def classify_path(rel_path: str | Path) -> str:
     """Category of a repo-relative `.md` path: main | extra | draft |
-    reference | scrap | setting. First matching directory (walking down from
+    reference | scrap | setting. A `.txt` is never main or setting (it is
+    read-only reference material) — those demote to reference. First matching directory (walking down from
     the work root) decides; the whole subtree inherits it, except Setting/,
     where the filename prefix decides. Unknown subdirs and non-chapter root
     files are 'reference' so nothing is ever silently promoted to main."""
+    cat = _classify_md(rel_path)
+    if Path(rel_path).suffix.lower() == ".txt" and cat in ("main", "setting"):
+        return "reference"
+    return cat
+
+
+def _classify_md(rel_path: str | Path) -> str:
     parts = Path(rel_path).parts
     if len(parts) < 2:
         return "reference"  # repo-root file, not part of any work
@@ -81,7 +109,7 @@ def chapter_sort_key(path: Path) -> tuple[int, int, str]:
     return (nums[0] if nums else 0, nums[1] if len(nums) > 1 else 0, path.name)
 
 
-def safe_repo_path(repo_root: str | Path, rel_path: str) -> Path:
+def safe_repo_path(repo_root: str | Path, rel_path: str, *, suffixes: tuple[str, ...] = _WRITE_SUFFIXES) -> Path:
     if not rel_path or rel_path.startswith("/"):
         raise NovelPathError(f"invalid path: {rel_path!r}")
     root = Path(repo_root).resolve()
@@ -91,11 +119,51 @@ def safe_repo_path(repo_root: str | Path, rel_path: str) -> Path:
         candidate = (root / rel_path).resolve()
     except (ValueError, OSError) as e:
         raise NovelPathError(f"invalid path: {rel_path!r}") from e
-    if candidate.suffix != ".md":
-        raise NovelPathError(f"not a markdown file: {rel_path!r}")
+    if candidate.suffix not in suffixes:
+        raise NovelPathError(f"not an allowed file type: {rel_path!r}")
     if root not in candidate.parents and candidate != root:
         raise NovelPathError(f"path escapes repo root: {rel_path!r}")
     return candidate
+
+
+def safe_asset_path(repo_root: str | Path, rel_path: str) -> Path:
+    """Resolve a work illustration: `<work>/images/<...>.<image ext>` only.
+
+    The raw path must have `images` as its second part and the symlink-resolved
+    file must stay inside that work's resolved `images/` directory (which itself
+    must be inside the repo root), so neither `..` nor a symlink can reach
+    anything else.
+    """
+    if not rel_path or rel_path.startswith("/"):
+        raise NovelPathError(f"invalid path: {rel_path!r}")
+    parts = Path(rel_path).parts
+    if len(parts) < 3 or parts[1] != "images" or any(p.startswith(".") for p in parts):
+        raise NovelPathError(f"not an illustration path: {rel_path!r}")
+    root = Path(repo_root).resolve()
+    try:
+        images_dir = (root / parts[0] / "images").resolve()
+        candidate = (root / rel_path).resolve()
+    except (ValueError, OSError) as e:
+        raise NovelPathError(f"invalid path: {rel_path!r}") from e
+    if root not in images_dir.parents or images_dir not in candidate.parents:
+        raise NovelPathError(f"path escapes images directory: {rel_path!r}")
+    if candidate.suffix.lower() not in _IMAGE_TYPES:
+        raise NovelPathError(f"not an image file: {rel_path!r}")
+    return candidate
+
+
+def asset_media_type(path: Path) -> str:
+    return _IMAGE_TYPES[path.suffix.lower()]
+
+
+def _has_markdown(entry: Path) -> bool:
+    """True if the directory holds at least one `.md` anywhere below it (hidden
+    dirs/files skipped)."""
+    for _dirpath, dirnames, filenames in os.walk(entry):
+        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        if any(f.endswith(".md") and not f.startswith(".") for f in filenames):
+            return True
+    return False
 
 
 def list_works(repo_root: str | Path) -> list[dict]:
@@ -103,6 +171,9 @@ def list_works(repo_root: str | Path) -> list[dict]:
     works: list[dict] = []
     for entry in sorted(root.iterdir(), key=lambda p: p.name):
         if not entry.is_dir() or entry.name.startswith(".") or entry.name in _RESERVED_DIRS:
+            continue
+        # A folder with no markdown (e.g. a scripts dir) is not a work.
+        if not _has_markdown(entry):
             continue
         count = sum(1 for f in entry.glob("*.md") if classify_path(f.relative_to(root)) == "main")
         works.append({"name": entry.name, "chapter_count": count})
@@ -122,7 +193,22 @@ def _work_dir_of(repo_root: str | Path, work: str) -> tuple[Path, Path]:
     return root, work_dir
 
 
-def _file_record(root: Path, f: Path, category: str) -> dict:
+def chapter_title(body: str) -> str | None:
+    """The chapter's plain title line (`第N章` / `第N章：標題`), else None.
+
+    Only the first non-blank line of the body counts and only the plain shape:
+    a decorated line (`### 第一章：…`, `**第一章：…**`) is None, as FORMAT.md
+    (ADR 0029 §5) wants the corpus normalized rather than the parser widened.
+    """
+    for line in body.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        return line if _CHAPTER_TITLE.match(line) else None
+    return None
+
+
+def _file_record(root: Path, f: Path, category: str, *, with_title: bool = False) -> dict:
     """Listing entry for one file: real character count + authored summary.
 
     `chars` is the whitespace-excluded character count of the body, NOT the byte
@@ -137,7 +223,7 @@ def _file_record(root: Path, f: Path, category: str) -> dict:
     except OSError, UnicodeDecodeError:  # unreadable/binary — list it, count nothing
         text = ""
     fm, body = parse_frontmatter(text)
-    return {
+    record = {
         "path": str(f.relative_to(root)),
         "name": f.stem,
         "chars": len(_WS.sub("", body)),
@@ -145,6 +231,9 @@ def _file_record(root: Path, f: Path, category: str) -> dict:
         "mtime": stat.st_mtime,
         "category": category,
     }
+    if with_title:
+        record["title"] = chapter_title(body)
+    return record
 
 
 def frontmatter_summary(fm: dict) -> str | None:
@@ -182,15 +271,21 @@ def list_chapters(repo_root: str | Path, work: str) -> list[dict]:
         # Main text lives at the work root's first level only (spec §3 rule 4).
         if classify_path(rel) != "main":
             continue
-        chapters.append(_file_record(root, f, "main"))
+        chapters.append(_file_record(root, f, "main", with_title=True))
     return chapters
 
 
+def _rglob_readable(base: Path):
+    for f in base.rglob("*"):
+        if f.suffix in READ_SUFFIXES and f.is_file():
+            yield f
+
+
 def list_work_files(repo_root: str | Path, work: str, category: str) -> list[dict]:
-    """All `.md` files of one non-main category inside a work (spec §5.1)."""
+    """All `.md`/`.txt` files of one non-main category inside a work (spec §5.1)."""
     root, work_dir = _work_dir_of(repo_root, work)
     out: list[dict] = []
-    for f in sorted(work_dir.rglob("*.md"), key=lambda p: str(p)):
+    for f in sorted(_rglob_readable(work_dir), key=lambda p: str(p)):
         rel = f.relative_to(root)
         if any(part.startswith(".") for part in rel.parts):
             continue
@@ -205,7 +300,7 @@ def count_work_files(repo_root: str | Path, work: str) -> dict[str, int]:
     empty sections without fetching each list."""
     root, work_dir = _work_dir_of(repo_root, work)
     counts = {"extra": 0, "draft": 0, "reference": 0, "scrap": 0}
-    for f in work_dir.rglob("*.md"):
+    for f in _rglob_readable(work_dir):
         rel = f.relative_to(root)
         if any(part.startswith(".") for part in rel.parts):
             continue
@@ -243,106 +338,8 @@ def list_notes(repo_root: str | Path) -> list[dict]:
     return notes
 
 
-def parse_frontmatter(content: str) -> tuple[dict, str]:
-    """Split leading YAML frontmatter from the markdown body.
-
-    Tolerant by design (§4.5.8): no fence → ({}, content); malformed YAML →
-    ({}, body). Never raises — old notes without frontmatter must index cleanly.
-    """
-    if not content.startswith("---\n"):
-        return {}, content
-    end = content.find("\n---", 4)
-    if end == -1:
-        return {}, content
-    raw = content[4:end]
-    body = content[end + 4 :].lstrip("\n")
-    try:
-        import yaml
-
-        data = yaml.safe_load(raw)
-    except Exception:  # noqa: BLE001 — malformed frontmatter is tolerated
-        return {}, body
-    return (data if isinstance(data, dict) else {}), body
-
-
-def _yaml_line(key: str, value: str) -> str:
-    import yaml
-
-    # width high enough that a long summary is never folded across lines: the
-    # upsert below is line-oriented and a folded value would corrupt the fence.
-    return yaml.safe_dump({key: value}, allow_unicode=True, width=10**6, sort_keys=False).rstrip("\n")
-
-
-def _node_end(lines: list[str], start: int) -> int:
-    """Index just past the top-level YAML node that begins at ``lines[start]``.
-
-    A key's value is not always one line: block and folded scalars (`|`, `>`),
-    multi-line flow collections, and wrapped quoted scalars all continue on
-    more-indented lines. Removing only the `key:` line orphaned those
-    continuations, and YAML then absorbed them into the *previous* key (silently
-    rewriting it) or failed to parse the fence at all — in which case
-    ``parse_frontmatter`` tolerates the error and returns ``{}``, losing every
-    field without a word.
-
-    Interior blank lines are claimed only when a further indented line follows,
-    so a blank separating two top-level keys stays where the author put it.
-    """
-    i = start + 1
-    claimed = i
-    while i < len(lines):
-        line = lines[i]
-        if not line.strip():
-            i += 1
-            continue
-        if line[:1].isspace():
-            i += 1
-            claimed = i
-            continue
-        break
-    return claimed
-
-
-def set_frontmatter_value(content: str, key: str, value: str | None) -> str:
-    """Insert/replace/remove one scalar key in the leading YAML frontmatter.
-
-    Line-oriented on purpose: a YAML round-trip would reformat hand-written
-    notes (quoting, key order, comments), and these files are edited on the
-    desktop too. Everything outside the key's own node is preserved byte for
-    byte. `value=None` (or blank) removes the key, and drops the fence entirely
-    once it holds nothing else.
-    """
-    text = " ".join(value.split()) if value else ""
-    has_fence = content.startswith("---\n")
-    end = content.find("\n---", 4) if has_fence else -1
-    if end == -1:
-        if not text:
-            return content
-        return f"---\n{_yaml_line(key, text)}\n---\n\n{content}"
-
-    head_lines = content[4:end].split("\n")
-    rest = content[end + 4 :]
-    prefix = f"{key}:"
-    kept: list[str] = []
-    idx = 0
-    while idx < len(head_lines):
-        # Only a column-0 `key:` is this document's own field; an indented match
-        # belongs to some nested mapping and must be left alone.
-        if head_lines[idx].startswith(prefix):
-            idx = _node_end(head_lines, idx)
-            continue
-        kept.append(head_lines[idx])
-        idx += 1
-    if text:
-        kept.append(_yaml_line(key, text))
-    if not [ln for ln in kept if ln.strip()]:
-        # The fence existed only for this key — remove it, and the blank line
-        # that separated it from the body, so removal is a clean undo of insert.
-        return rest.lstrip("\n")
-    return "---\n" + "\n".join(kept) + "\n---" + rest
-
-
 def read_file(repo_root: str | Path, rel_path: str) -> str:
-    return safe_repo_path(repo_root, rel_path).read_text(encoding="utf-8")
+    return safe_repo_path(repo_root, rel_path, suffixes=READ_SUFFIXES).read_text(encoding="utf-8")
 
 
 def file_exists(repo_root: str | Path, rel_path: str) -> bool:
@@ -361,31 +358,13 @@ def write_file(repo_root: str | Path, rel_path: str, content: str) -> None:
     path.write_text(content, encoding="utf-8")
 
 
-def parse_acts(content: str) -> list[dict]:
-    acts: list[dict] = []
-    for lineno, line in enumerate(content.splitlines()):
-        m = _ACT.match(line)
-        if m:
-            acts.append({"index": len(acts), "title": m.group(1).strip(), "line": lineno})
-    return acts
-
-
-def parse_backlinks(content: str) -> list[str]:
-    seen: list[str] = []
-    for m in _WIKILINK.finditer(content):
-        name = m.group(1).strip()
-        if name and name not in seen:
-            seen.append(name)
-    return seen
-
-
 def keyword_scan(repo_root: str | Path, query: str, max_hits: int = 200) -> list[dict]:
     root = Path(repo_root).resolve()
     needle = query.lower()
     if not needle:
         return []
     hits: list[dict] = []
-    for f in sorted(root.rglob("*.md")):
+    for f in sorted(_rglob_readable(root)):
         rel = f.relative_to(root)
         # Skip repo-internal / hidden dirs (.git, etc.); 設定/ stays searchable.
         if any(part.startswith(".") for part in rel.parts):

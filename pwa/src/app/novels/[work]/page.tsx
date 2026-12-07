@@ -102,7 +102,17 @@ export default function NovelWorkPage() {
                   href={`/novels/${encodeURIComponent(work)}/${encodeURIComponent(c.name)}?path=${encodeURIComponent(c.path)}`}
                   className="min-w-0 flex-1"
                 >
-                  <span className="block truncate font-medium text-vault-text">{c.name}</span>
+                  <span className="block truncate font-medium text-vault-text">
+                    {c.title ?? c.name}
+                  </span>
+                  {c.title && (
+                    <span
+                      data-testid={`chapter-stem-${c.name}`}
+                      className="block truncate text-xs text-vault-text-muted"
+                    >
+                      {c.name}
+                    </span>
+                  )}
                   {c.summary && (
                     <span className="block truncate text-xs text-vault-text-muted">
                       {c.summary}

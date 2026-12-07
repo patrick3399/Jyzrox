@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { copyTextWithToast } from '@/lib/clipboard'
 import { useSWRConfig } from 'swr'
 import { t } from '@/lib/i18n'
 import { Button } from '@/components/ui/button'
@@ -34,6 +35,7 @@ import {
 import { MediaPolicyFields } from '@/components/download/MediaPolicyFields'
 import { isDefaultMediaPolicy, mediaPolicyFromOptions, withMediaPolicy } from '@/lib/mediaPolicy'
 import { CRON_PRESETS } from './constants'
+import { sourceColorClass } from '@/lib/sourceStyle'
 import { sourceLabel } from './sourceGrouping'
 import type {
   DownloadJob,
@@ -43,17 +45,12 @@ import type {
   SubscriptionRun,
 } from '@/lib/types'
 
-const SOURCE_COLORS: Record<string, string> = {
-  pixiv: 'bg-blue-500/20 text-blue-400',
-  twitter: 'bg-sky-500/20 text-sky-400',
-  ehentai: 'bg-purple-500/20 text-purple-400',
-  weibo: 'bg-red-500/20 text-red-300',
-}
-
-function sourceBadge(source: string | null) {
-  const cls = SOURCE_COLORS[source || ''] || 'bg-vault-border text-vault-text-muted'
+function SourceBadge({ source }: { source: string | null }) {
   return (
-    <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${cls}`}>
+    <span
+      data-testid="subscription-source-badge"
+      className={`shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] font-medium ${sourceColorClass(source)}`}
+    >
       {sourceLabel(source)}
     </span>
   )
@@ -328,11 +325,31 @@ const FOOTER_ACTION = 'sm:size-auto sm:rounded sm:p-1.5'
 const FOOTER_ICON = 18
 const FOOTER_ICON_CLASS = 'sm:size-3.5'
 
-function subscriptionGalleryHref(sub: Subscription, latestJob: DownloadJob | null): string | null {
-  const source = latestJob?.gallery_source ?? sub.gallery_source
-  const sourceId = latestJob?.gallery_source_id ?? sub.gallery_source_id
-  if (!source || !sourceId) return null
-  return `/library/${encodeURIComponent(source)}/${encodeURIComponent(sourceId)}`
+function subscriptionGallery(
+  sub: Subscription,
+  latestJob: DownloadJob | null,
+): { href: string | null; title: string | undefined } {
+  const href = (source: string, id: string) =>
+    `/library/${encodeURIComponent(source)}/${encodeURIComponent(id)}`
+  const subTitle = sub.gallery_title?.trim()
+  const progressTitle = latestJob?.progress?.title?.trim()
+  const jobSource = latestJob?.gallery_source
+  const jobId = latestJob?.gallery_source_id
+  if (jobSource && jobId) {
+    const sameGallery = sub.gallery_source === jobSource && sub.gallery_source_id === jobId
+    return {
+      href: href(jobSource, jobId),
+      title:
+        latestJob?.gallery_title?.trim() || (sameGallery ? subTitle : undefined) || progressTitle,
+    }
+  }
+  return {
+    href:
+      sub.gallery_source && sub.gallery_source_id
+        ? href(sub.gallery_source, sub.gallery_source_id)
+        : null,
+    title: subTitle || progressTitle,
+  }
 }
 
 export function SubscriptionCard({
@@ -375,8 +392,7 @@ export function SubscriptionCard({
   const group = groups.find((g) => g.id === sub.group_id) ?? null
   const [editingName, setEditingName] = useState(false)
   const [nameValue, setNameValue] = useState('')
-  const galleryHref = subscriptionGalleryHref(sub, latestJob)
-  const galleryTitle = sub.gallery_title?.trim() || latestJob?.progress?.title?.trim()
+  const { href: galleryHref, title: galleryTitle } = subscriptionGallery(sub, latestJob)
   const isRunning = latestJob?.status === 'running'
   // The card knows its latest job only; a subscription with a job in flight can be stopped.
   const hasActiveJob = run
@@ -423,145 +439,156 @@ export function SubscriptionCard({
 
   return (
     <div className="bg-vault-bg border border-vault-border/50 rounded-lg p-3">
-      {/* Top row: name + badges on left, toggle on right */}
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-          {editingName ? (
-            <input
-              autoFocus
-              value={nameValue}
-              placeholder={t('subscriptions.namePlaceholder')}
-              onChange={(e) => setNameValue(e.target.value)}
-              onBlur={() => {
-                const next = nameValue.trim()
-                if (next !== (sub.name ?? '')) onRename(sub, next)
-                setEditingName(false)
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') e.currentTarget.blur()
-                if (e.key === 'Escape') setEditingName(false)
-              }}
-              className="text-sm font-medium text-vault-text bg-vault-input border border-vault-border rounded px-1.5 py-0.5 min-w-0 flex-1 focus:outline-none focus:border-vault-accent"
-            />
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                setNameValue(sub.name ?? '')
-                setEditingName(true)
-              }}
-              className="min-w-0 max-w-full truncate text-left text-sm font-medium text-vault-text cursor-pointer hover:text-vault-accent transition-colors"
-              title={t('subscriptions.editName')}
-            >
-              {sub.name || sub.url}
-            </button>
-          )}
-          {sourceBadge(sub.source)}
-          {showGroup && isGrouped && (
-            <span
-              data-testid="subscription-group-badge"
-              className="flex min-w-0 items-center gap-1 rounded bg-vault-accent/15 px-1.5 py-0.5 text-[10px] text-vault-accent"
-              title={t('subscriptions.intervalFromGroup', {
-                name: group?.name ?? String(sub.group_id),
-                schedule: group?.schedule ?? '',
-              })}
-            >
-              <Users size={10} className="shrink-0" />
-              <span className="truncate">{group?.name ?? `#${sub.group_id}`}</span>
-              {group && <span className="shrink-0 font-mono">{group.schedule}</span>}
-            </span>
-          )}
-          <button
-            onClick={() => onAutoDownloadToggle(sub)}
-            className={`rounded px-1.5 py-0.5 text-[10px] transition-colors ${sub.auto_download ? 'bg-emerald-500/20 text-emerald-400' : 'bg-red-500/15 text-red-400/70'}`}
-            title={
-              sub.auto_download
-                ? t('subscriptions.autoDownloadOn')
-                : t('subscriptions.autoDownloadOff')
-            }
-          >
-            {t('subscriptions.autoDownload')}
-          </button>
-        </div>
-
-        <button
-          onClick={() => onToggle(sub)}
-          role="switch"
-          aria-checked={sub.enabled}
-          aria-label={sub.name || sub.url}
-          className={`relative w-9 h-5 rounded-full transition-colors shrink-0 mt-0.5 ${sub.enabled ? 'bg-vault-accent' : 'bg-vault-border'}`}
-        >
-          <span
-            className={`absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full transition-transform shadow ${sub.enabled ? 'translate-x-4' : ''}`}
-          />
-        </button>
-      </div>
-
-      {/* Gallery identity + compact terminal status */}
-      {(galleryTitle || galleryHref || (latestJob && !isRunning)) && (
-        <div className="mt-2 flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-          <div className="min-w-0 flex-1 basis-48">
-            {galleryTitle && galleryHref ? (
-              <Link
-                href={galleryHref}
-                className="block truncate text-xs font-medium text-vault-accent hover:underline"
-                title={galleryTitle}
+      {/* Body: details on the left; the switch and, centred below it, the site
+          badge on the right — so the site sits between the switch and the
+          footer menu on every card, whatever the name's length. */}
+      <div className="flex gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0">
+            {editingName ? (
+              <input
+                autoFocus
+                value={nameValue}
+                placeholder={t('subscriptions.namePlaceholder')}
+                onChange={(e) => setNameValue(e.target.value)}
+                onBlur={() => {
+                  const next = nameValue.trim()
+                  if (next !== (sub.name ?? '')) onRename(sub, next)
+                  setEditingName(false)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur()
+                  if (e.key === 'Escape') setEditingName(false)
+                }}
+                className="text-sm font-medium text-vault-text bg-vault-input border border-vault-border rounded px-1.5 py-0.5 min-w-0 flex-1 focus:outline-none focus:border-vault-accent"
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setNameValue(sub.name ?? '')
+                  setEditingName(true)
+                }}
+                className="min-w-0 flex-1 truncate text-left text-sm font-medium text-vault-text cursor-pointer hover:text-vault-accent transition-colors"
+                title={t('subscriptions.editName')}
               >
-                {galleryTitle}
-              </Link>
-            ) : galleryTitle ? (
-              <p className="truncate text-xs font-medium text-vault-text" title={galleryTitle}>
-                {galleryTitle}
-              </p>
-            ) : galleryHref ? (
-              <Link href={galleryHref} className="text-xs text-vault-accent hover:underline">
-                {t('subscriptions.viewGallery')}
-              </Link>
-            ) : null}
+                {sub.name || sub.url}
+              </button>
+            )}
           </div>
-          {latestJob && !isRunning && (
-            <div className="min-w-0 max-w-full shrink-0">
+
+          {/* Schedule group and auto-download sit on their own row under the name. */}
+          <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5">
+            {showGroup && isGrouped && (
+              <span
+                data-testid="subscription-group-badge"
+                className="flex min-w-0 items-center gap-1 rounded bg-vault-accent/15 px-1.5 py-0.5 text-[10px] text-vault-accent"
+                title={t('subscriptions.intervalFromGroup', {
+                  name: group?.name ?? String(sub.group_id),
+                  schedule: group?.schedule ?? '',
+                })}
+              >
+                <Users size={10} className="shrink-0" />
+                <span className="truncate">{group?.name ?? `#${sub.group_id}`}</span>
+                {group && <span className="shrink-0 font-mono">{group.schedule}</span>}
+              </span>
+            )}
+            <button
+              onClick={() => onAutoDownloadToggle(sub)}
+              className={`rounded px-1.5 py-0.5 text-[10px] transition-colors ${sub.auto_download ? 'bg-emerald-500/20 text-emerald-400' : 'bg-red-500/15 text-red-400/70'}`}
+              title={
+                sub.auto_download
+                  ? t('subscriptions.autoDownloadOn')
+                  : t('subscriptions.autoDownloadOff')
+              }
+            >
+              {t('subscriptions.autoDownload')}
+            </button>
+          </div>
+
+          {/* Gallery identity + compact terminal status */}
+          {(galleryTitle || galleryHref || (latestJob && !isRunning)) && (
+            <div className="mt-2 flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+              <div className="min-w-0 flex-1 basis-48">
+                {galleryTitle && galleryHref ? (
+                  <Link
+                    href={galleryHref}
+                    className="block truncate text-xs font-medium text-vault-accent hover:underline"
+                    title={galleryTitle}
+                  >
+                    {galleryTitle}
+                  </Link>
+                ) : galleryTitle ? (
+                  <p className="truncate text-xs font-medium text-vault-text" title={galleryTitle}>
+                    {galleryTitle}
+                  </p>
+                ) : galleryHref ? (
+                  <Link href={galleryHref} className="text-xs text-vault-accent hover:underline">
+                    {t('subscriptions.viewGallery')}
+                  </Link>
+                ) : null}
+              </div>
+              {latestJob && !isRunning && (
+                <div className="min-w-0 max-w-full shrink-0">
+                  <JobStatusBadge job={latestJob} />
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Running progress and errors expand only while relevant. */}
+          {latestJob && isRunning && (
+            <div className="mt-1">
               <JobStatusBadge job={latestJob} />
             </div>
           )}
+          {run && run.total > 1 && (
+            <p
+              data-testid="subscription-run"
+              className="mt-1 truncate text-[10px] text-vault-text-muted"
+            >
+              {t('subscriptions.runProgress', { done: String(run.done), total: String(run.total) })}
+            </p>
+          )}
+          {sub.checking && (
+            <span className="mt-1 inline-block rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] text-blue-400">
+              {t('subscriptions.checking')}
+            </span>
+          )}
+          {isPaused && (
+            <p className="mt-1 truncate text-[10px] text-amber-400">
+              {sub.paused_reason === 'rate_limited'
+                ? t('subscriptions.pausedRateLimited', {
+                    time: sub.paused_until ? new Date(sub.paused_until).toLocaleTimeString() : '',
+                  })
+                : sub.paused_reason === 'auth'
+                  ? t('subscriptions.pausedAuth')
+                  : t('subscriptions.pausedManual')}
+            </p>
+          )}
+          {sub.last_error && !latestJob && (
+            <p className="mt-1 truncate text-[10px] text-red-400" title={sub.last_error}>
+              {sub.last_error}
+            </p>
+          )}
         </div>
-      )}
-
-      {/* Running progress and errors expand only while relevant. */}
-      {latestJob && isRunning && (
-        <div className="mt-1">
-          <JobStatusBadge job={latestJob} />
+        <div className="flex shrink-0 flex-col items-end">
+          <button
+            onClick={() => onToggle(sub)}
+            role="switch"
+            aria-checked={sub.enabled}
+            aria-label={sub.name || sub.url}
+            className={`relative w-9 h-5 rounded-full transition-colors shrink-0 ${sub.enabled ? 'bg-vault-accent' : 'bg-vault-border'}`}
+          >
+            <span
+              className={`absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full transition-transform shadow ${sub.enabled ? 'translate-x-4' : ''}`}
+            />
+          </button>
+          <div className="flex flex-1 items-center pt-1.5">
+            <SourceBadge source={sub.source} />
+          </div>
         </div>
-      )}
-      {run && run.total > 1 && (
-        <p
-          data-testid="subscription-run"
-          className="mt-1 truncate text-[10px] text-vault-text-muted"
-        >
-          {t('subscriptions.runProgress', { done: String(run.done), total: String(run.total) })}
-        </p>
-      )}
-      {sub.checking && (
-        <span className="mt-1 inline-block rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] text-blue-400">
-          {t('subscriptions.checking')}
-        </span>
-      )}
-      {isPaused && (
-        <p className="mt-1 truncate text-[10px] text-amber-400">
-          {sub.paused_reason === 'rate_limited'
-            ? t('subscriptions.pausedRateLimited', {
-                time: sub.paused_until ? new Date(sub.paused_until).toLocaleTimeString() : '',
-              })
-            : sub.paused_reason === 'auth'
-              ? t('subscriptions.pausedAuth')
-              : t('subscriptions.pausedManual')}
-        </p>
-      )}
-      {sub.last_error && !latestJob && (
-        <p className="mt-1 truncate text-[10px] text-red-400" title={sub.last_error}>
-          {sub.last_error}
-        </p>
-      )}
+      </div>
 
       {/* Compact footer: recency on the left, frequent actions on the right. */}
       <div className="mt-2 flex min-h-7 items-center justify-between gap-2 border-t border-vault-border/50 pt-2">
@@ -675,12 +702,12 @@ export function SubscriptionCard({
             {t('subscriptions.url')}
           </a>
           <button
-            onClick={() => {
-              navigator.clipboard.writeText(
+            onClick={() =>
+              void copyTextWithToast(
                 `${window.location.origin}/api/rss/subscriptions/${sub.id}?token=YOUR_API_TOKEN`,
+                t('rss.copied'),
               )
-              toast.success(t('rss.copied'))
-            }}
+            }
             className="flex items-center gap-1.5 rounded px-2 py-1.5 text-vault-text-muted transition-colors hover:bg-vault-card hover:text-orange-400"
           >
             <Rss size={13} />

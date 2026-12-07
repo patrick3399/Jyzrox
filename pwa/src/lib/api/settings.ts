@@ -39,12 +39,6 @@ export const settings = {
       body: JSON.stringify({ refresh_token, account }),
     }),
 
-  setPixivCookie: (phpsessid: string, account?: string) =>
-    apiFetch<{ status: string; username: string }>('/api/settings/credentials/pixiv/cookie', {
-      method: 'POST',
-      body: JSON.stringify({ phpsessid, account }),
-    }),
-
   getPixivOAuthUrl: () =>
     apiFetch<{ url: string; code_verifier: string }>('/api/settings/credentials/pixiv/oauth-url'),
 
@@ -52,6 +46,15 @@ export const settings = {
     apiFetch<{ status: string; username: string }>(
       '/api/settings/credentials/pixiv/oauth-callback',
       { method: 'POST', body: JSON.stringify({ code, code_verifier, account }) },
+    ),
+
+  getFanboxLoginUrl: () =>
+    apiFetch<{ url: string; pending: string }>('/api/settings/credentials/fanbox/login-url'),
+
+  fanboxLoginCallback: (callback_url: string, pending: string, account?: string) =>
+    apiFetch<{ status: string; username: string }>(
+      '/api/settings/credentials/fanbox/login-callback',
+      { method: 'POST', body: JSON.stringify({ callback_url, pending, account }) },
     ),
 
   getEhAccount: () => apiFetch<EhAccount>('/api/settings/eh/account'),

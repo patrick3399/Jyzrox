@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button'
 function hitHref(path: string): string {
   const parts = path.split('/')
   const work = parts[0] ?? ''
-  const chapter = (parts[parts.length - 1] ?? '').replace(/\.md$/, '')
+  const chapter = (parts[parts.length - 1] ?? '').replace(/\.(md|txt)$/, '')
   return novelChapterHref(work, chapter, path)
 }
 

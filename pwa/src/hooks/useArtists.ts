@@ -4,7 +4,7 @@ import useSWR from 'swr'
 import useSWRInfinite from 'swr/infinite'
 import { api } from '@/lib/api'
 import { useMemo } from 'react'
-import type { ArtistSummary } from '@/lib/types'
+import type { ArtistOrder, ArtistSummary } from '@/lib/types'
 
 type SwrOpts = { signal?: AbortSignal }
 type ArtistsResponse = { artists: ArtistSummary[]; total: number }
@@ -83,8 +83,7 @@ export function useArtistImages(
   params: {
     page?: number
     limit?: number
-    sort?: 'newest' | 'oldest'
-  } = {},
+  } & Partial<ArtistOrder> = {},
 ) {
   return useSWR(
     artistId ? ['artist-images', artistId, JSON.stringify(params)] : null,

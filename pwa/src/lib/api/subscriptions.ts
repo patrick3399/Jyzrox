@@ -1,6 +1,12 @@
 import { apiFetch, qs } from './client'
 
-import type { DownloadJob, Subscription, SubscriptionGroup, SubscriptionRun } from '../types'
+import type {
+  DownloadJob,
+  GallerySubscriptionLink,
+  Subscription,
+  SubscriptionGroup,
+  SubscriptionRun,
+} from '../types'
 
 // ── Subscriptions ────────────────────────────────────────────────────
 
@@ -19,6 +25,8 @@ export const subscriptions = {
     download_options?: Record<string, unknown>
     /** Refuse with 409 `{code: "subscription_exists"}` instead of overwriting. */
     reject_duplicate?: boolean
+    /** Refuse with 409 `{code: "gallery_exists"}` when an earlier download already holds this account. */
+    warn_existing_gallery?: boolean
   }) =>
     apiFetch<{ status: string; id: number; source: string | null; duplicate?: boolean }>(
       '/api/subscriptions/',
@@ -29,6 +37,10 @@ export const subscriptions = {
     ),
 
   get: (id: number) => apiFetch<Subscription>(`/api/subscriptions/${id}`),
+
+  /** The caller's subscription covering this gallery, or whether its account can be subscribed to. */
+  byGallery: (galleryId: number) =>
+    apiFetch<GallerySubscriptionLink>(`/api/subscriptions/by-gallery/${galleryId}`),
 
   update: (
     id: number,

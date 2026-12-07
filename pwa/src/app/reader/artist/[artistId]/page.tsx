@@ -6,6 +6,7 @@ import Reader from '@/components/Reader'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { ReaderFallbackScreen } from '@/components/Reader/ReaderFallbackScreen'
 import { t } from '@/lib/i18n'
+import { parseArtistOrder } from '@/lib/artistOrder'
 import type { ArtistImageItem, GalleryImage } from '@/lib/types'
 
 export default function ArtistReaderPage() {
@@ -14,6 +15,8 @@ export default function ArtistReaderPage() {
 
   const decodedArtistId = decodeURIComponent(artistId)
   const startParam = Number(searchParams.get('start')) || 1
+  // Must match the artist page's order: `start` is a position within it.
+  const { sort, dir } = parseArtistOrder(searchParams.get('sort'), searchParams.get('dir'))
   // The artist page launches this reader; every exit returns there when
   // history has nothing to go back to.
   const backHref = decodedArtistId ? `/artists/${encodeURIComponent(decodedArtistId)}` : '/artists'
@@ -42,7 +45,8 @@ export default function ArtistReaderPage() {
           const resp = await api.library.getArtistImages(decodedArtistId, {
             page,
             limit: 200,
-            sort: 'newest',
+            sort,
+            dir,
           })
 
           if (cancelled) return
@@ -77,20 +81,15 @@ export default function ArtistReaderPage() {
     return () => {
       cancelled = true
     }
-  }, [decodedArtistId])
+  }, [decodedArtistId, sort, dir])
 
+  // Reader never renumbers `images` after a hide (it filters them by its own
+  // hidden set), so this list must stay as loaded: index = page_num - 1.
   const handleHideImage = useCallback(async (reindexedPageNum: number) => {
-    const originalIndex = reindexedPageNum - 1
-    const original = originalImagesRef.current[originalIndex]
+    const original = originalImagesRef.current[reindexedPageNum - 1]
     if (!original) throw new Error('Image not found')
 
-    await api.library.deleteImage(
-      original.gallery_source,
-      original.gallery_source_id,
-      original.page_num,
-    )
-
-    originalImagesRef.current = originalImagesRef.current.filter((_, i) => i !== originalIndex)
+    await api.library.hideImage(original.id)
   }, [])
 
   if (error) {

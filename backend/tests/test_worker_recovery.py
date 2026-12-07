@@ -371,3 +371,59 @@ class TestStartupEmitsWorkerRecoveredEvent:
         mock_emit.assert_awaited_once()
         args, _ = mock_emit.call_args
         assert args[0] == EventType.SYSTEM_WORKER_RECOVERED
+
+
+# ---------------------------------------------------------------------------
+# Running → queued recovery must deliver each job once
+# ---------------------------------------------------------------------------
+
+
+class TestStartupRecoveredJobSingleDelivery:
+    """A recovered running job is committed as queued before the stale-queued
+    pass reads queued rows, so that pass sees it again."""
+
+    async def test_startup_recovered_running_job_is_not_enqueued_again_as_stale_queued(self):
+        """Two deliveries of one Pixiv author sync: the loser of the author lock
+        marked the shared row failed while the winner kept downloading."""
+        job = _make_job("job-rec", status="running")
+        redis = _make_redis(strategy_running="auto_retry", strategy_paused="keep_paused")
+        # Postgres returns the just-recovered row from the queued query too.
+        session = _make_session(running_jobs=[job], queued_jobs=[job])
+
+        mock_enqueue = AsyncMock()
+        mock_emit = AsyncMock()
+        await _run_startup(redis, session, mock_enqueue=mock_enqueue, mock_emit=mock_emit)
+
+        assert mock_enqueue.await_count == 1
+        assert mock_enqueue.await_args.args[1] == "retry:job-rec:1"
+        _, kwargs = mock_emit.call_args
+        assert kwargs.get("running_retried") == 1
+        assert kwargs.get("queued_requeued") == 0
+
+    async def test_startup_still_redelivers_a_genuinely_stale_queued_job(self):
+        recovered = _make_job("job-rec", status="running")
+        stale = _make_job("job-stale", status="queued")
+        redis = _make_redis(strategy_running="auto_retry", strategy_paused="keep_paused")
+        session = _make_session(running_jobs=[recovered], queued_jobs=[recovered, stale])
+
+        mock_enqueue = AsyncMock()
+        await _run_startup(redis, session, mock_enqueue=mock_enqueue)
+
+        delivered = [call.args[0].id for call in mock_enqueue.await_args_list]
+        assert delivered == ["job-rec", "job-stale"]
+
+    async def test_startup_clears_pixiv_author_locks_left_by_a_killed_sync(self):
+        """A hard reboot leaves the lock behind with the job's own id; the
+        recovered delivery of that job would fail on it until the TTL expires."""
+        redis = _make_redis()
+        lock = b"pixiv:collection:lock:7:4270386"
+
+        def _scan(match=None, **_kwargs):
+            return _async_iter([lock] if match == "pixiv:collection:lock:*" else [])
+
+        redis.scan_iter = MagicMock(side_effect=_scan)
+        session = _make_session()
+
+        await _run_startup(redis, session)
+
+        redis.delete.assert_any_call(lock)

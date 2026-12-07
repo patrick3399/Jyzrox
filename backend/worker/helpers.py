@@ -16,6 +16,11 @@ from core.redis_client import publish_job_event
 from db.models import DownloadJob
 from services.image_magic import validate_image_magic as _validate_image_magic  # noqa: F401
 from worker.constants import logger
+from worker.locks import LOCK_RELEASE_LUA as LOCK_RELEASE_LUA
+from worker.locks import LOCK_RENEW_LUA as LOCK_RENEW_LUA
+from worker.locks import acquire_lock as acquire_lock
+from worker.locks import release_lock as release_lock
+from worker.locks import renew_lock as renew_lock
 
 
 def env_int(name: str, default: int) -> int:
@@ -49,6 +54,29 @@ def check_disk_space(path: str = "/data", min_free_gb: float = 2.0) -> tuple[boo
         return True, -1.0
 
 
+# gallery-dl states that describe a process still running, and the progress keys
+# that only make sense next to one. A job that ends while it holds one of them
+# (watchdog kill, plugin failure, cancel) never reaches the final progress write.
+_LIVE_GDL_STATES = frozenset({"starting", "downloading", "sleeping", "rate_limited", "retrying", "paused"})
+_LIVE_PROGRESS_KEYS = ("status_text", "current_file", "current_file_page", "gdl_state_seconds")
+
+
+def _settle_live_progress(progress: object, status: str) -> object:
+    """Drop the live gallery-dl state from the progress of a job ending failed/cancelled.
+
+    Returns a new dict when something changed (so the JSONB column is marked
+    dirty), otherwise ``progress`` unchanged.
+    """
+    if status not in ("failed", "cancelled") or not isinstance(progress, dict):
+        return progress
+    if progress.get("gdl_state") not in _LIVE_GDL_STATES:
+        return progress
+    settled = {k: v for k, v in progress.items() if k not in _LIVE_PROGRESS_KEYS and k != "gdl_state"}
+    if status == "cancelled":
+        settled["gdl_state"] = "cancelled"
+    return settled
+
+
 async def _set_job_status(
     job_id: str | None,
     status: str,
@@ -72,6 +100,11 @@ async def _set_job_status(
                 # "paused" is an intermediate state — do not set finished_at
                 if status in ("done", "failed", "cancelled", "partial"):
                     job.finished_at = datetime.now(UTC)
+                settled = _settle_live_progress(job.progress, status)
+                if settled is not job.progress:
+                    # Only touch the column when settling changed it: re-assigning
+                    # an unchanged value could write back a stale progress.
+                    job.progress = settled
                 await session.commit()
                 try:
                     await publish_job_event(
@@ -236,40 +269,3 @@ async def _cron_record(ctx: dict, task_id: str, status: str, error: str | None =
         pipe.delete(f"cron:{task_id}:last_error")
     pipe.delete(f"cron:{task_id}:claim")
     await pipe.execute()
-
-
-# ── Renewable Lock ────────────────────────────────────────────────────
-
-LOCK_RELEASE_LUA = "if redis.call('get',KEYS[1])==ARGV[1] then return redis.call('del',KEYS[1]) else return 0 end"
-LOCK_RENEW_LUA = (
-    "if redis.call('get',KEYS[1])==ARGV[1] then return redis.call('expire',KEYS[1],ARGV[2]) else return 0 end"
-)
-
-
-async def acquire_lock(redis, key: str, ttl: int = 300) -> str | None:
-    """Acquire a distributed lock with a unique value. Returns lock_value or None."""
-    import uuid as _uuid
-
-    lock_value = str(_uuid.uuid4())
-    acquired = await redis.set(key, lock_value, nx=True, ex=ttl)
-    if acquired:
-        return lock_value
-    return None
-
-
-async def release_lock(redis, key: str, lock_value: str) -> bool:
-    """Release a lock only if we still own it (compare-and-delete via Lua)."""
-    result = await redis.eval(LOCK_RELEASE_LUA, 1, key, lock_value)
-    return result == 1
-
-
-async def renew_lock(redis, key: str, lock_value: str, ttl: int) -> bool:
-    """Extend a lock's TTL only if we still own it (compare-and-expire).
-
-    Lets a holder outlive its initial TTL while it is demonstrably still
-    working, without ever resetting the expiry on a lock somebody else now
-    owns. Returns False once the lock is gone or has changed hands, which the
-    caller should treat as having lost mutual exclusion.
-    """
-    result = await redis.eval(LOCK_RENEW_LUA, 1, key, lock_value, ttl)
-    return result == 1

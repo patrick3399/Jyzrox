@@ -15,21 +15,30 @@ from core.errors import api_error, parse_accept_language
 from core.gallery_helpers import build_cover_map
 from core.utils import normalize_subscription_url
 from db.models import DownloadJob, Gallery, Subscription
+from services.download_mode import find_account_subscription
+from services.download_policy import normalize_download_options
+from services.url_identity import account_gallery_key, artist_key_for_url
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["artists"])
 
 
-def _artist_url(source: str, artist_id: str) -> str:
-    """Generate a canonical URL for an artist."""
+def _raw_artist_id(source: str, artist_id: str) -> str:
+    """The account part of a library artist key (``pixiv:4270386`` -> ``4270386``)."""
+    return artist_id.split(":", 1)[1] if artist_id.startswith(f"{source}:") else artist_id
+
+
+def _artist_url(source: str, raw_artist_id: str) -> str | None:
+    """The site URL of an artist's account, or None when the source has no site
+    to follow (a local folder, a site without an account URL)."""
     from services.site_catalog import get_site_config
 
     cfg = get_site_config(source)
     if cfg.artist_url_tpl:
-        return cfg.artist_url_tpl.format(artist_id)
+        return cfg.artist_url_tpl.format(raw_artist_id)
     if cfg.domain:
-        return f"https://{cfg.domain}/{artist_id}"
-    return f"https://{source}/{artist_id}"
+        return f"https://{cfg.domain}/{raw_artist_id}"
+    return None
 
 
 class FollowArtistRequest(BaseModel):
@@ -57,8 +66,28 @@ def _artist_key_from_gallery(gallery: Gallery | None) -> str:
     return ""
 
 
+def _artist_key_for_subscription(sub: Subscription, gallery: Gallery | None) -> str:
+    """The library artist key the artist pages use, not the subscription's bare account."""
+    key = _artist_key_from_gallery(gallery)
+    if key:
+        return key
+    key = artist_key_for_url(sub.url) if sub.url else None
+    if key:
+        return key
+    if sub.source and sub.source_id:
+        return f"{sub.source}:{sub.source_id}"
+    return sub.source_id or ""
+
+
 def _subscription_artist_clause(user_id: int, source: str, artist_id: str):
-    raw_artist_id = artist_id.split(":", 1)[1] if artist_id.startswith(f"{source}:") else artist_id
+    raw_artist_id = _raw_artist_id(source, artist_id)
+    subscription_ids = [artist_id, raw_artist_id]
+    # A subscription stores its account gallery's source_id, which need not be
+    # the raw artist id (a Pixiv author ``pixiv:{id}`` is the account ``user:{id}``).
+    artist_url = _artist_url(source, raw_artist_id)
+    account_key = account_gallery_key(artist_url) if artist_url else None
+    if account_key is not None and account_key[0] == source:
+        subscription_ids.append(account_key[1])
     linked_urls = select(Gallery.source_url).where(
         Gallery.source_url.is_not(None),
         or_(
@@ -73,7 +102,7 @@ def _subscription_artist_clause(user_id: int, source: str, artist_id: str):
         Subscription.user_id == user_id,
         Subscription.source == source,
         or_(
-            Subscription.source_id.in_([artist_id, raw_artist_id]),
+            Subscription.source_id.in_(subscription_ids),
             Subscription.url.in_(linked_urls),
         ),
     )
@@ -159,7 +188,7 @@ async def list_followed(
             {
                 "id": sub.id,
                 "source": sub.source or (gallery.source if gallery else ""),
-                "artist_id": sub.source_id or _artist_key_from_gallery(gallery),
+                "artist_id": _artist_key_for_subscription(sub, gallery),
                 "artist_name": sub.name or (gallery.uploader if gallery else None),
                 "artist_avatar": sub.avatar_url,
                 "cover_thumb": cover_map.get(gallery.id) if gallery else None,
@@ -179,11 +208,38 @@ async def follow_artist(
     auth: dict = Depends(require_auth),
     request: Request = None,
 ):
-    """Follow an artist (creates a subscription)."""
+    """Follow an artist (creates a subscription).
+
+    ``artist_id`` is the library artist key (``pixiv:4270386``) or the bare
+    account; the subscription is made for the account's site URL.
+    """
     user_id = auth["user_id"]
-    url = normalize_subscription_url(_artist_url(req.source, req.artist_id))
+    locale = parse_accept_language(request.headers.get("accept-language")) if request else "en"
+    raw_artist_id = _raw_artist_id(req.source, req.artist_id)
+    artist_url = _artist_url(req.source, raw_artist_id)
+    if artist_url is None:
+        raise api_error(422, "invalid_request", locale)
+    url = normalize_subscription_url(artist_url)
+    try:
+        download_options = await normalize_download_options(url, req.source, None)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid download options: {exc}") from exc
+    account_key = account_gallery_key(url)
+    source_id = account_key[1] if account_key is not None and account_key[0] == req.source else raw_artist_id
 
     async with async_session() as session:
+        # Another spelling of this account is already followed: keep that one
+        # rather than adding a second subscription for the same gallery.
+        existing = await find_account_subscription(session, user_id, req.source, source_id)
+        if existing is not None:
+            existing.name = req.artist_name or existing.name
+            if req.artist_avatar is not None:
+                existing.avatar_url = req.artist_avatar
+            existing.auto_download = req.auto_download
+            existing.enabled = True
+            existing.source_id = source_id
+            await session.commit()
+            return {"status": "ok", "id": existing.id}
         stmt = (
             pg_insert(Subscription)
             .values(
@@ -191,9 +247,10 @@ async def follow_artist(
                 url=url,
                 name=req.artist_name,
                 source=req.source,
-                source_id=req.artist_id,
+                source_id=source_id,
                 avatar_url=req.artist_avatar,
                 auto_download=req.auto_download,
+                download_options=download_options or {},
             )
             .on_conflict_do_update(
                 constraint="subscriptions_user_id_url_key",
@@ -202,6 +259,7 @@ async def follow_artist(
                     "avatar_url": req.artist_avatar,
                     "auto_download": req.auto_download,
                     "enabled": True,
+                    "source_id": source_id,
                 },
             )
             .returning(Subscription.id)

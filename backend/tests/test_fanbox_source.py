@@ -8,7 +8,17 @@ import httpx
 import pytest
 
 from plugins.builtin.fanbox.policy import FanboxDownloadPolicy, fanbox_policy_from_options
-from plugins.builtin.fanbox.source import FanboxSourcePlugin, _cookies, _media_urls
+from plugins.builtin.fanbox.source import FanboxSourcePlugin, _media_urls
+
+
+@pytest.fixture(autouse=True)
+def _linked_fanbox_session(monkeypatch):
+    """Resolve a fixed cookie jar so these tests reach the patched httpx client."""
+
+    async def _resolve(credentials):
+        return {"FANBOXSESSID": "test"}, None, False
+
+    monkeypatch.setattr("services.fanbox_session.resolve_cookies_and_session", _resolve)
 
 
 def test_policy_keeps_credential_scope_separate_from_selection():
@@ -25,27 +35,28 @@ def test_price_range_requires_a_bound():
         fanbox_policy_from_options({"fanbox": {"content": "price_range"}})
 
 
-def test_cookie_parser_accepts_stored_fragment_and_plain_session():
-    assert _cookies('{"cookies": {"FANBOXSESSID": "session"}}') == {"FANBOXSESSID": "session"}
-    assert _cookies("session") == {"FANBOXSESSID": "session"}
-
-
-def test_cookie_parser_maps_stored_fanboxsessid_field_to_upper_case_cookie():
-    """The credentials form saves the declared `fanboxsessid` field as a JSON
-    blob; reading it back must yield the upper-case cookie the API expects."""
-    field_name = FanboxSourcePlugin().credential_flows()[0].fields[0].name
-    stored = json.dumps({field_name: "session"})
-
-    assert _cookies(stored) == {"FANBOXSESSID": "session"}
-    # The dict form (in-process callers) must agree with the stored form.
-    assert _cookies({field_name: "session"}) == {"FANBOXSESSID": "session"}
-
-
-async def test_verify_credential_accepts_the_field_the_flow_declares():
+def test_credential_flows_offer_only_browser_login():
     plugin = FanboxSourcePlugin()
-    field_name = plugin.credential_flows()[0].fields[0].name
+    flows = plugin.credential_flows()
+    assert len(flows) == 1
+    assert flows[0].flow_type == "oauth"
+    assert flows[0].oauth_config.auth_url_endpoint == "/api/settings/credentials/fanbox/login-url"
+    assert flows[0].oauth_config.callback_endpoint == "/api/settings/credentials/fanbox/login-callback"
+    assert plugin.meta.credential_schema == []
 
-    assert (await plugin.verify_credential({field_name: "session"})).valid
+
+async def test_verify_credential_accepts_only_a_linked_session():
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    from services import fanbox_session as fs
+
+    plugin = FanboxSourcePlugin()
+    blob = {"sessid": "s", "key_pem": fs._dump_key(ec.generate_private_key(ec.SECP256R1()))}
+    assert (await plugin.verify_credential(blob)).valid
+    assert (await plugin.verify_credential(json.dumps(blob))).valid
+    # Legacy manual cookie shapes and empty credentials are not a linked session.
+    assert not (await plugin.verify_credential({"fanboxsessid": "abc"})).valid
+    assert not (await plugin.verify_credential("abc")).valid
     assert not (await plugin.verify_credential({})).valid
 
 
@@ -361,6 +372,28 @@ async def test_fanbox_403_html_challenge_is_rate_limited_but_403_json_stays_inac
     monkeypatch.setattr("plugins.builtin.fanbox.source.httpx.AsyncClient", _status_client(403))
     r = await FanboxSourcePlugin().download("https://www.fanbox.cc/@a/posts/42", tmp_path, options={})
     assert (r.status, r.halt) == ("done", None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", ["pop_signature_required", "pop_key_registration_required"])
+async def test_fanbox_403_pop_verification_returns_auth_halt_not_skipped_inaccessible(monkeypatch, tmp_path, error):
+    # Fanbox answers a session that still needs browser proof-of-possession with
+    # a JSON 403 on every post, free ones included. Reading it as "no access"
+    # finished each job done with zero files and the subscription moved past them.
+    class _C(_Client):
+        async def get(self, url, **kwargs):
+            return _Response(
+                status_code=403,
+                payload={"error": error, "body": {"redirectTo": "https://www.fanbox.cc/pop?mode=verify"}},
+                headers={"content-type": "application/json; charset=utf-8"},
+            )
+
+    monkeypatch.setattr("plugins.builtin.fanbox.source.httpx.AsyncClient", _C)
+    options = {"diagnostic_ctx": {}}
+    r = await FanboxSourcePlugin().download("https://www.fanbox.cc/@a/posts/42", tmp_path, options=options)
+    assert (r.status, r.halt) == ("failed", "auth")
+    assert error in (r.error or "")
+    assert options["diagnostic_ctx"]["source_summary"]["skipped_inaccessible"] == 0
 
 
 @pytest.mark.asyncio

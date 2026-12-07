@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { toast } from 'sonner'
+import { copyText } from '@/lib/clipboard'
 import useSWR from 'swr'
 import { useLibraryGallery, useInfiniteGalleryImages, useUpdateGallery } from '@/hooks/useGalleries'
 import { useCategoryRegistry } from '@/hooks/useCategoryRegistry'
@@ -16,11 +17,14 @@ import { pollingRefreshInterval } from '@/lib/wsPolling'
 import { createRequestCoalescer } from '@/lib/requestCoalescer'
 import { decodeRouteSegment, readerHref } from '@/lib/galleryRoutes'
 import { galleryStatusAction } from '@/lib/galleryUtils'
+import { sourceDisplayName } from '@/lib/sourceStyle'
 import { detailHotkey } from '@/lib/detailHotkeys'
 import { smartBack } from '@/lib/navBack'
 import { GalleryTagSection } from '@/components/library/GalleryTagSection'
 import { ThumbPlaceholder } from '@/components/library/ThumbPlaceholder'
 import { AddToCollectionMenu } from '@/components/library/AddToCollectionMenu'
+import { useGallerySubscriptionActions } from '@/hooks/useGallerySubscription'
+import { SubscribeAccountDialog } from '@/components/library/SubscribeAccountDialog'
 import { GalleryActionsSheet, type GalleryAction } from '@/components/library/GalleryActionsSheet'
 import { RepairGalleryDialog } from '@/components/download/DownloadActionDialogs'
 import { useProfile } from '@/hooks/useProfile'
@@ -388,10 +392,22 @@ function GalleryDetailPageInner() {
   // nothing may open the reader or leave the page underneath them. Overlays
   // that close on Escape also mark it handled, because the close can commit
   // (and re-bind this listener without the overlay) before the key gets here.
+  const subscriptionActions = useGallerySubscriptionActions({
+    galleryId: gallery?.id,
+    enabled: canEdit,
+    busy:
+      isEnqueueingUpdate ||
+      !!activeJobId ||
+      gallery?.download_status === 'downloading' ||
+      gallery?.download_status === 'importing',
+    onJobStarted: setActiveJobId,
+  })
+
   const overlayOpen =
     selectMode ||
     moreOpen ||
     repairDialogOpen ||
+    subscriptionActions.confirm.open ||
     tagPopoverOpen ||
     collectionMenuOpen ||
     imageMenu !== null ||
@@ -504,14 +520,13 @@ function GalleryDetailPageInner() {
       const original = field === 'title' ? gallery.title : (gallery.title_jpn ?? '')
       if (value === original) return
       try {
-        const updated = await updateGallery({ [field]: value })
-        if (updated) mutateGallery(updated, false)
+        await updateGallery({ [field]: value })
         toast.success(t('library.titleUpdated'))
       } catch {
         toast.error(t('library.updateFailed'))
       }
     },
-    [gallery, updateGallery, mutateGallery],
+    [gallery, updateGallery],
   )
 
   const { data: categoryRegistry } = useCategoryRegistry()
@@ -529,21 +544,19 @@ function GalleryDetailPageInner() {
     async (category: string) => {
       if (!gallery || category === gallery.category) return
       try {
-        const updated = await updateGallery({ category })
-        if (updated) mutateGallery(updated, false)
+        await updateGallery({ category })
         toast.success(t('library.categoryUpdated'))
       } catch {
         toast.error(t('library.updateFailed'))
       }
     },
-    [gallery, updateGallery, mutateGallery],
+    [gallery, updateGallery],
   )
 
   const handleFavoriteToggle = async () => {
     if (!gallery) return
     try {
-      const updated = await updateGallery({ favorited: !gallery.is_favorited })
-      if (updated) mutateGallery(updated, false)
+      await updateGallery({ favorited: !gallery.is_favorited })
     } catch {
       toast.error(t('library.favoriteError'))
     }
@@ -552,8 +565,7 @@ function GalleryDetailPageInner() {
   const handleRatingChange = async (newRating: number) => {
     if (!gallery) return
     try {
-      const updated = await updateGallery({ rating: newRating })
-      if (updated) mutateGallery(updated, false)
+      await updateGallery({ rating: newRating })
     } catch {
       toast.error(t('library.ratingError'))
     }
@@ -562,10 +574,7 @@ function GalleryDetailPageInner() {
   const handleReadingListToggle = async () => {
     if (!gallery || !source || !sourceId) return
     try {
-      const updated = await api.library.updateGallery(source, sourceId, {
-        in_reading_list: !gallery.in_reading_list,
-      })
-      mutateGallery(updated, false)
+      await updateGallery({ in_reading_list: !gallery.in_reading_list })
       toast.success(
         gallery.in_reading_list
           ? t('contextMenu.removeFromReadingList')
@@ -578,13 +587,26 @@ function GalleryDetailPageInner() {
 
   const handleShare = async () => {
     if (!gallery) return
+    // Start the clipboard write inside this tap with the link still pending:
+    // iOS rejects a write that starts after the API call returns.
+    const link = api.galleryManagement
+      .createShare(gallery.id, 168, true)
+      .then((result) => `${window.location.origin}${result.url}`)
+    const copied = copyText(link)
+    let absolute: string
     try {
-      const result = await api.galleryManagement.createShare(gallery.id, 168, true)
-      const absolute = `${window.location.origin}${result.url}`
-      await navigator.clipboard.writeText(absolute)
-      toast.success(t('library.shareCopied'))
+      absolute = await link
     } catch (error) {
+      copied.catch(() => {})
       toast.error(error instanceof Error ? error.message : String(error))
+      return
+    }
+    try {
+      await copied
+      toast.success(t('library.shareCopied'))
+    } catch {
+      // The link exists now; hand it over for a manual copy instead of losing it.
+      window.prompt(t('library.shareCopyFailed'), absolute)
     }
   }
 
@@ -932,6 +954,7 @@ function GalleryDetailPageInner() {
           },
         ]
       : [],
+    subscriptionActions.actions,
     canEdit
       ? [
           { id: 'share', label: t('library.share'), icon: Share2, onSelect: handleShare },
@@ -1136,6 +1159,23 @@ function GalleryDetailPageInner() {
             <span className="text-xs md:text-sm text-vault-text-secondary">
               {(gallery.my_rating ?? 0).toFixed(1)}
             </span>
+            {/* The site's own rating (E-Hentai only): secondary to the viewer's stars, compact on phones */}
+            {gallery.rating > 0 && (
+              <span
+                data-testid="source-rating"
+                role="img"
+                aria-label={t('library.sourceRatingLabel', {
+                  source: sourceDisplayName(gallery.source),
+                  rating: String(Math.round(gallery.rating)),
+                })}
+                className={`ml-auto shrink-0 whitespace-nowrap text-xs text-vault-text-muted ${
+                  canEdit ? 'pr-1 md:pr-0' : ''
+                }`}
+              >
+                <span className="hidden md:inline">{sourceDisplayName(gallery.source)} </span>★
+                {Math.round(gallery.rating)}
+              </span>
+            )}
           </div>
 
           {/* Action row — labels collapse to icons on phones */}
@@ -1368,6 +1408,7 @@ function GalleryDetailPageInner() {
       </div>
 
       <GalleryActionsSheet open={moreOpen} onClose={closeMoreSheet} groups={moreActionGroups} />
+      <SubscribeAccountDialog {...subscriptionActions.confirm} />
 
       {repairDialogOpen && (
         <RepairGalleryDialog
@@ -1476,114 +1517,107 @@ function GalleryDetailPageInner() {
               hasMore={!imagesReachingEnd}
               isLoading={imagesLoadingMore}
               renderItem={(image, idx) => {
-                const isSelected = selectedIds.has(image.id)
-                if (selectMode) {
-                  return (
-                    <button
-                      key={image.id}
-                      type="button"
-                      onClick={(e) => {
-                        if (e.shiftKey) rangeSelectTo(idx)
-                        else toggleSelect(image, idx)
-                      }}
-                      onTouchStart={(e) => {
-                        selectLpTargetRef.current = idx
-                        selLpStart(e)
-                      }}
-                      onTouchMove={selLpMove}
-                      onTouchEnd={selLpEnd}
-                      onContextMenu={(e) => {
-                        selectLpTargetRef.current = idx
-                        selLpCtx(e)
-                      }}
-                      className={`relative group block w-full rounded border-2 transition-colors select-none [-webkit-touch-callout:none] ${
-                        isSelected
-                          ? 'border-red-500 ring-2 ring-red-500/30'
-                          : 'border-vault-border hover:border-vault-border-hover'
-                      }`}
-                    >
-                      {image.thumb_path ? (
-                        <AppImage
-                          src={image.thumb_path}
-                          alt={`Page ${image.page_num}`}
-                          loading={idx < 20 ? undefined : 'lazy'}
-                          className={`w-full aspect-[3/4] object-cover rounded ${isSelected ? 'opacity-60' : ''}`}
-                        />
-                      ) : (
-                        <ThumbPlaceholder
-                          category={gallery.category}
-                          categories={categoryRegistry?.categories}
-                          className="w-full aspect-[3/4] rounded"
-                        >
-                          {image.page_num}
-                        </ThumbPlaceholder>
-                      )}
-                      {isSelected && (
-                        <div className="absolute top-1 right-1 w-5 h-5 bg-red-500 rounded-full flex items-center justify-center">
-                          <svg
-                            className="w-3 h-3 text-white"
-                            fill="none"
-                            stroke="currentColor"
-                            viewBox="0 0 24 24"
-                          >
-                            <path
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              strokeWidth={3}
-                              d="M5 13l4 4L19 7"
-                            />
-                          </svg>
-                        </div>
-                      )}
-                    </button>
-                  )
-                }
+                const isSelected = selectMode && selectedIds.has(image.id)
+                const tileModeClass = !selectMode
+                  ? ''
+                  : isSelected
+                    ? 'border-2 transition-colors border-red-500 ring-2 ring-red-500/30'
+                    : 'border-2 transition-colors border-vault-border hover:border-vault-border-hover'
+                const openReader = () =>
+                  router.push(readerHref(gallery.source, gallery.source_id, image.page_num))
+                // One element in both modes: swapping the tile between a <div> and a
+                // <button> on toggle made React remount every tile, so all thumbnails
+                // reloaded and the grid flashed. Only handlers and classes change.
                 return (
                   <div
                     key={image.id}
                     role="button"
                     tabIndex={0}
-                    onClick={() =>
-                      router.push(readerHref(gallery.source, gallery.source_id, image.page_num))
-                    }
+                    aria-pressed={selectMode ? isSelected : undefined}
+                    onClick={(e) => {
+                      if (!selectMode) openReader()
+                      else if (e.shiftKey) rangeSelectTo(idx)
+                      else toggleSelect(image, idx)
+                    }}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter')
-                        router.push(readerHref(gallery.source, gallery.source_id, image.page_num))
+                      if (!selectMode) {
+                        if (e.key === 'Enter') openReader()
+                        return
+                      }
+                      if (e.key !== 'Enter' && e.key !== ' ') return
+                      e.preventDefault()
+                      if (e.shiftKey) rangeSelectTo(idx)
+                      else toggleSelect(image, idx)
                     }}
                     onTouchStart={(e) => {
-                      activeImageRef.current = image
-                      lpStart(e)
+                      if (selectMode) {
+                        selectLpTargetRef.current = idx
+                        selLpStart(e)
+                      } else {
+                        activeImageRef.current = image
+                        lpStart(e)
+                      }
                     }}
-                    onTouchMove={lpMove}
-                    onTouchEnd={lpEnd}
+                    onTouchMove={selectMode ? selLpMove : lpMove}
+                    onTouchEnd={selectMode ? selLpEnd : lpEnd}
                     onContextMenu={(e) => {
-                      activeImageRef.current = image
-                      lpCtx(e)
+                      if (selectMode) {
+                        selectLpTargetRef.current = idx
+                        selLpCtx(e)
+                      } else {
+                        activeImageRef.current = image
+                        lpCtx(e)
+                      }
                     }}
-                    className="group relative cursor-pointer select-none [-webkit-touch-callout:none]"
+                    className={`relative group block w-full rounded cursor-pointer select-none [-webkit-touch-callout:none] ${tileModeClass}`}
                   >
                     {image.thumb_path ? (
                       <AppImage
                         src={image.thumb_path}
                         alt={`Page ${image.page_num}`}
                         loading={idx < 20 ? undefined : 'lazy'}
-                        className="w-full aspect-[3/4] object-cover rounded border border-vault-border group-hover:border-vault-border-hover transition-colors"
+                        className={
+                          selectMode
+                            ? `w-full aspect-[3/4] object-cover rounded ${isSelected ? 'opacity-60' : ''}`
+                            : 'w-full aspect-[3/4] object-cover rounded border border-vault-border group-hover:border-vault-border-hover transition-colors'
+                        }
                       />
                     ) : (
                       <ThumbPlaceholder
                         category={gallery.category}
                         categories={categoryRegistry?.categories}
-                        className="w-full aspect-[3/4] rounded border border-vault-border group-hover:border-vault-border-hover transition-colors"
+                        className={
+                          selectMode
+                            ? 'w-full aspect-[3/4] rounded'
+                            : 'w-full aspect-[3/4] rounded border border-vault-border group-hover:border-vault-border-hover transition-colors'
+                        }
                       >
                         {image.page_num}
                       </ThumbPlaceholder>
                     )}
-                    {isFavorited(image.id) && (
+                    {isSelected && (
+                      <div className="absolute top-1 right-1 w-5 h-5 bg-red-500 rounded-full flex items-center justify-center">
+                        <svg
+                          className="w-3 h-3 text-white"
+                          fill="none"
+                          stroke="currentColor"
+                          viewBox="0 0 24 24"
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeWidth={3}
+                            d="M5 13l4 4L19 7"
+                          />
+                        </svg>
+                      </div>
+                    )}
+                    {!selectMode && isFavorited(image.id) && (
                       <div className="absolute top-1 right-1">
                         <Heart className="w-4 h-4 fill-current text-red-400 drop-shadow" />
                       </div>
                     )}
-                    {imageMenu?.imageId === image.id && (
+                    {!selectMode && imageMenu?.imageId === image.id && (
                       <div className="absolute inset-0 rounded border-2 border-vault-accent pointer-events-none" />
                     )}
                   </div>

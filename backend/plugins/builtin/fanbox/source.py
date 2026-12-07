@@ -2,7 +2,7 @@
 
 Fanbox post selection is performed in Jyzrox instead of being delegated to a
 global gallery-dl configuration.  This makes free/paid selection a property of
-the request or subscription while the FANBOXSESSID credential stays global.
+the request or subscription while the Fanbox login stays global.
 """
 
 import asyncio
@@ -26,10 +26,10 @@ from plugins.models import (
     CredentialStatus,
     DiscoveredWorks,
     DownloadResult,
-    FieldDef,
     GalleryImportData,
     GalleryMetadata,
     NewWork,
+    OAuthConfig,
     PluginMeta,
     SiteInfo,
 )
@@ -41,29 +41,6 @@ logger = logging.getLogger(__name__)
 
 _POST_RE = re.compile(r"(?:https?://)?(?:(?:www\.)?fanbox\.cc/@[\w-]+/|[\w-]+\.fanbox\.cc/)posts/(\d+)", re.I)
 _CREATOR_RE = re.compile(r"(?:https?://)?(?:([\w-]+)\.fanbox\.cc|(?:www\.)?fanbox\.cc/@([\w-]+))/?$", re.I)
-
-
-def _cookies(credentials: dict | str | None) -> dict[str, str]:
-    if isinstance(credentials, str):
-        if not credentials.strip():
-            return {}
-        try:
-            parsed = json.loads(credentials)
-        except json.JSONDecodeError:
-            parsed = None
-        if not isinstance(parsed, dict):
-            # Accept a browser-style single cookie value as a convenience for
-            # the dedicated Fanbox credential flow.
-            return {"FANBOXSESSID": credentials.strip()}
-        credentials = parsed
-    if not isinstance(credentials, dict):
-        return {}
-    # The credential form posts the `fanboxsessid` field declared by
-    # credential_flows(); the cookie itself is upper-case.
-    if credentials.get("fanboxsessid"):
-        return {"FANBOXSESSID": str(credentials["fanboxsessid"])}
-    raw = credentials.get("cookies", credentials)
-    return {str(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
 
 
 _FANBOX_ORIGIN = "https://www.fanbox.cc"
@@ -81,6 +58,20 @@ def _api_headers() -> dict[str, str]:
 
 
 _THROTTLE_STATUSES = frozenset({429, 503})
+# A JSON 403 carrying one of these is about the session, not the post: Fanbox
+# wants the browser's proof-of-possession key to sign a challenge first, and it
+# answers every post that way (free ones included) until that happens.
+_POP_ERRORS = frozenset({"pop_signature_required", "pop_key_registration_required"})
+
+
+def _api_error(response) -> str | None:
+    """The ``error`` code of a JSON API response, if it carries one."""
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    error = body.get("error") if isinstance(body, dict) else None
+    return error if isinstance(error, str) else None
 
 
 def _halt_for(response) -> str | None:
@@ -92,7 +83,19 @@ def _halt_for(response) -> str | None:
         return "rate_limited"  # Cloudflare / access challenge page, not a plan restriction
     if response.status_code == 401:
         return "auth"
+    if response.status_code == 403 and _api_error(response) in _POP_ERRORS:
+        return "auth"
     return None
+
+
+def _halt_error(response, prefix: str) -> str:
+    error = _api_error(response) if "json" in (response.headers.get("content-type") or "").lower() else None
+    if error in _POP_ERRORS:
+        return (
+            f"{prefix} {response.status_code} {error}: the Fanbox session must be linked again "
+            "in Settings → Credentials"
+        )
+    return f"{prefix} {response.status_code}"
 
 
 def _retry_after(response) -> int | None:
@@ -194,14 +197,12 @@ class FanboxSourcePlugin(SourcePlugin):
     """Download individual Fanbox posts into one Jyzrox gallery."""
 
     meta = PluginMeta(
-        name="Pixiv Fanbox",
+        name="Fanbox",
         source_id="fanbox",
         version=__version__,
         description="Fanbox post downloader with per-job free/paid selection",
         url_patterns=["fanbox.cc"],
-        credential_schema=[
-            FieldDef(name="fanboxsessid", label="FANBOXSESSID Cookie", field_type="password", required=False)
-        ],
+        credential_schema=[],
         supported_sites=[
             SiteInfo(domain="fanbox.cc", name="Pixiv Fanbox", source_id="fanbox", category="art", has_tags=True)
         ],
@@ -235,17 +236,20 @@ class FanboxSourcePlugin(SourcePlugin):
             raise ValueError("Fanbox subscription requires a creator URL")
         works: list[NewWork] = []
         latest_id: str | None = None
-        async with browser_client(cookies=_cookies(credentials), follow_redirects=True, timeout=45) as client:
-            response = await client.get(
-                "https://api.fanbox.cc/post.paginateCreator",
-                params={"creatorId": creator_id},
-                headers=_api_headers(),
+        from services.fanbox_session import api_get, resolve_cookies_and_session
+
+        cookies, session, auth_required = await resolve_cookies_and_session(credentials)
+        if auth_required:
+            raise ValueError("Fanbox login required: link Fanbox in Settings → Credentials")
+        async with browser_client(cookies=cookies, follow_redirects=True, timeout=45) as client:
+            response = await api_get(
+                client, session, "https://api.fanbox.cc/post.paginateCreator", params={"creatorId": creator_id}
             )
             response.raise_for_status()
             pages = _api_list(response.json().get("body"), "pageUrls", "post.paginateCreator")
             reached_boundary = False
             for page_url in pages:
-                response = await client.get(str(page_url), headers=_api_headers())
+                response = await api_get(client, session, str(page_url))
                 response.raise_for_status()
                 posts = _api_list(response.json().get("body"), "posts", "post.listCreator")
                 for item in posts:
@@ -296,8 +300,12 @@ class FanboxSourcePlugin(SourcePlugin):
         # public/free content only. Avoid enqueueing a noisy job for every paid
         # post merely to discover that the account has no entitlement.
         selection_policy = policy
-        if not credentials and policy.content != "free_only":
-            selection_policy = policy.model_copy(update={"content": "free_only"})
+        if policy.content != "free_only":
+            from services.fanbox_session import session_from_credential
+
+            has_auth = session_from_credential(credentials) is not None
+            if not has_auth:
+                selection_policy = policy.model_copy(update={"content": "free_only"})
         works, latest_id = await self.discover_posts(url, last_known, selection_policy, credentials)
         return DiscoveredWorks(
             works=works,
@@ -319,23 +327,20 @@ class FanboxSourcePlugin(SourcePlugin):
     def credential_flows(self) -> list[CredentialFlow]:
         return [
             CredentialFlow(
-                flow_type="fields",
-                fields=[
-                    FieldDef(
-                        name="fanboxsessid",
-                        label="FANBOXSESSID Cookie",
-                        field_type="password",
-                        required=False,
-                        placeholder="Paste the FANBOXSESSID cookie value",
-                    )
-                ],
+                flow_type="oauth",
+                oauth_config=OAuthConfig(
+                    auth_url_endpoint="/api/settings/credentials/fanbox/login-url",
+                    callback_endpoint="/api/settings/credentials/fanbox/login-callback",
+                    display_name="Fanbox browser login",
+                ),
             )
         ]
 
     async def verify_credential(self, credentials: dict) -> CredentialStatus:
-        cookies = _cookies(credentials)
-        if not cookies.get("FANBOXSESSID"):
-            return CredentialStatus(valid=False, error="FANBOXSESSID cookie is required for paid posts")
+        from services.fanbox_session import session_from_credential
+
+        if session_from_credential(credentials) is None:
+            return CredentialStatus(valid=False, error="Link Fanbox with the browser login in Settings → Credentials")
         return CredentialStatus(valid=True)
 
     async def download(
@@ -369,18 +374,27 @@ class FanboxSourcePlugin(SourcePlugin):
         if isinstance(diagnostic, dict):
             diagnostic["source_summary"] = summary
 
-        async with browser_client(cookies=_cookies(credentials), follow_redirects=True, timeout=45) as client:
+        from services.fanbox_session import api_get, resolve_cookies_and_session
+
+        cookies, session, auth_required = await resolve_cookies_and_session(credentials)
+        if auth_required:
+            return DownloadResult(
+                status="failed",
+                downloaded=0,
+                total=0,
+                error="Fanbox login required: link Fanbox in Settings → Credentials",
+                halt="auth",
+            )
+        async with browser_client(cookies=cookies, follow_redirects=True, timeout=45) as client:
             try:
-                response = await client.get(
-                    "https://api.fanbox.cc/post.info", params={"postId": post_id}, headers=_api_headers()
-                )
+                response = await api_get(client, session, "https://api.fanbox.cc/post.info", params={"postId": post_id})
                 halt = _halt_for(response)
                 if halt:
                     return DownloadResult(
                         status="failed",
                         downloaded=0,
                         total=0,
-                        error=f"Fanbox {response.status_code}",
+                        error=_halt_error(response, "Fanbox"),
                         halt=halt,
                         retry_after=_retry_after(response),
                     )
@@ -441,7 +455,7 @@ class FanboxSourcePlugin(SourcePlugin):
                             downloaded=downloaded,
                             total=len(urls),
                             failed_pages=failed,
-                            error=f"Fanbox media {media.status_code}",
+                            error=_halt_error(media, "Fanbox media"),
                             halt=halt,
                             retry_after=_retry_after(media),
                         )

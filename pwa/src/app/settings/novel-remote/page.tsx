@@ -12,6 +12,7 @@ import { setFeatureAndSyncCache } from '@/lib/featureSettings'
 import { t } from '@/lib/i18n'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { api } from '@/lib/api'
+import { copyText } from '@/lib/clipboard'
 import type { NovelHostKey } from '@/lib/api/novels'
 import { AlertDialog } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
@@ -83,7 +84,7 @@ export default function NovelRemoteSettingsPage() {
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(info?.public_key ?? '')
+      await copyText(info?.public_key ?? '')
       toast.success(t('novelRemote.copied'))
     } catch (err) {
       fail(err)

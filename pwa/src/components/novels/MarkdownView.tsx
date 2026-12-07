@@ -1,15 +1,7 @@
 'use client'
 
-import {
-  createElement,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react'
-import ReactMarkdown, { type Components } from 'react-markdown'
+import { createElement, useCallback, useMemo, type ReactNode } from 'react'
+import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Pencil } from 'lucide-react'
 import { remarkWikilink } from './remarkWikilink'
@@ -17,9 +9,10 @@ import { remarkEntityLinks } from './remarkEntityLinks'
 import { useLongPress } from '@/hooks/useLongPress'
 import { t } from '@/lib/i18n'
 import type { NovelAct } from '@/lib/api'
-import { Button } from '@/components/ui/button'
+import { novelAssetUrl, resolveNovelAssetPath } from '@/lib/novelAsset'
+import { BlockEditor, type BlockRange } from './MarkdownBlockEditor'
 
-export type BlockRange = { start: number; end: number }
+export type { BlockRange }
 
 /** Minimal shape of the hast node react-markdown passes to custom components. */
 type MdNode = {
@@ -48,106 +41,6 @@ export function blankFrontmatter(content: string): string {
   if (end === -1) return content
   const fence = content.slice(0, end + 4)
   return '\n'.repeat((fence.match(/\n/g) ?? []).length) + content.slice(end + 4)
-}
-
-const draftKey = (path: string, baseSha: string, r: BlockRange) =>
-  `novel:blockdraft:${path}:${baseSha}:${r.start}-${r.end}`
-
-/** In-place raw editor for a single block; seeded from the block's source lines. */
-function BlockEditor({
-  path,
-  baseSha,
-  range,
-  initialText,
-  saving,
-  onSave,
-  onCancel,
-}: {
-  path: string
-  baseSha: string
-  range: BlockRange
-  initialText: string
-  saving: boolean
-  onSave: (range: BlockRange, text: string) => void
-  onCancel: () => void
-}) {
-  const key = draftKey(path, baseSha, range)
-  const [text, setText] = useState(() => {
-    try {
-      const draft = window.localStorage.getItem(key)
-      if (draft !== null && draft !== initialText) return draft
-    } catch {
-      // ignore
-    }
-    return initialText
-  })
-  const draftTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-
-  const onChange = useCallback(
-    (value: string) => {
-      setText(value)
-      if (draftTimer.current) clearTimeout(draftTimer.current)
-      draftTimer.current = setTimeout(() => {
-        try {
-          window.localStorage.setItem(key, value)
-        } catch {
-          // ignore quota
-        }
-      }, 500)
-    },
-    [key],
-  )
-
-  useEffect(() => {
-    return () => {
-      if (draftTimer.current) clearTimeout(draftTimer.current)
-    }
-  }, [])
-
-  const clearDraft = useCallback(() => {
-    try {
-      window.localStorage.removeItem(key)
-    } catch {
-      // ignore
-    }
-  }, [key])
-
-  return (
-    <div className="my-2 rounded-lg border border-vault-accent bg-vault-card p-2">
-      <textarea
-        autoFocus
-        aria-label={t('novels.editThisBlock')}
-        className="min-h-24 w-full resize-y rounded border border-vault-border bg-vault-input p-2 font-mono text-sm text-vault-text"
-        value={text}
-        onChange={(e) => onChange(e.target.value)}
-      />
-      <div className="mt-2 flex justify-end gap-2">
-        <Button
-          variant="secondary"
-          size="sm"
-          className="text-xs"
-          onClick={() => {
-            clearDraft()
-            onCancel()
-          }}
-        >
-          {t('novels.cancel')}
-        </Button>
-        <Button
-          variant="primary"
-          size="sm"
-          className="text-xs"
-          disabled={saving}
-          onClick={() => {
-            clearDraft()
-            onSave(range, text)
-          }}
-        >
-          {t('novels.save')}
-        </Button>
-      </div>
-    </div>
-  )
 }
 
 /**
@@ -287,7 +180,20 @@ export function MarkdownView({
       return Heading
     }
 
+    const Img = ({ src, alt }: { src?: string | Blob; alt?: string }) => {
+      const resolved = typeof src === 'string' ? resolveNovelAssetPath(path, src) : null
+      if (!resolved) return <span>{alt ?? ''}</span>
+      return (
+        <img
+          src={novelAssetUrl(resolved)}
+          alt={alt ?? ''}
+          loading="lazy"
+          style={{ maxWidth: '100%', height: 'auto' }}
+        />
+      )
+    }
     return {
+      img: Img,
       h1: heading('h1'),
       h2: heading('h2'),
       h3: heading('h3'),
@@ -340,7 +246,11 @@ export function MarkdownView({
       className={editable ? 'novel-markdown novel-editable' : 'novel-markdown'}
       {...(editable ? longPress : {})}
     >
-      <ReactMarkdown remarkPlugins={remarkPlugins} components={components}>
+      <ReactMarkdown
+        remarkPlugins={remarkPlugins}
+        components={components}
+        urlTransform={(url, key) => (key === 'src' ? url : defaultUrlTransform(url))}
+      >
         {source}
       </ReactMarkdown>
     </div>

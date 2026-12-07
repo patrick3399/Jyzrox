@@ -1,10 +1,9 @@
 """Tests for plugins/builtin/pixiv/_credentials.py.
 
 Covers:
-- pixiv_credential_flows: returns 3 flows with correct types
+- pixiv_credential_flows: returns 2 flows (fields, oauth) with correct types
 - pixiv_credential_flows: 'fields' flow has refresh_token field
 - pixiv_credential_flows: 'oauth' flow has oauth_config
-- pixiv_credential_flows: 'login' flow has login_endpoint and phpsessid field
 - verify_pixiv_credential: empty credentials returns invalid status
 - verify_pixiv_credential: no refresh_token key returns invalid status
 - verify_pixiv_credential: successful auth returns valid status with username
@@ -32,16 +31,21 @@ if os.path.abspath(_backend_dir) not in sys.path:
 class TestPixivCredentialFlows:
     """Unit tests for pixiv_credential_flows()."""
 
-    def test_returns_three_flows(self):
-        """pixiv_credential_flows() should return exactly 3 credential flows."""
+    def test_returns_two_flows(self):
+        """pixiv_credential_flows() should return exactly 2 flows (fields, oauth).
+
+        The PHPSESSID cookie 'login' flow was removed: it could not complete the
+        OAuth exchange server-side because pixiv's select_account consent page
+        loops without a real browser.
+        """
         from plugins.builtin.pixiv._credentials import pixiv_credential_flows
 
         flows = pixiv_credential_flows()
 
-        assert len(flows) == 3
+        assert len(flows) == 2
 
-    def test_flow_types_are_fields_oauth_login(self):
-        """The three flows should have types: fields, oauth, login."""
+    def test_flow_types_are_fields_and_oauth_only(self):
+        """The flows should be exactly fields + oauth, with no 'login' flow."""
         from plugins.builtin.pixiv._credentials import pixiv_credential_flows
 
         flows = pixiv_credential_flows()
@@ -49,7 +53,7 @@ class TestPixivCredentialFlows:
 
         assert "fields" in flow_types
         assert "oauth" in flow_types
-        assert "login" in flow_types
+        assert "login" not in flow_types
 
     def test_fields_flow_has_refresh_token_field(self):
         """The 'fields' flow must include a required 'refresh_token' field."""
@@ -84,19 +88,6 @@ class TestPixivCredentialFlows:
 
         assert oauth_flow.oauth_config is not None
         assert oauth_flow.oauth_config.display_name == "Pixiv OAuth Login"
-
-    def test_login_flow_has_phpsessid_field_and_endpoint(self):
-        """The 'login' flow should have a login_endpoint and a phpsessid field."""
-        from plugins.builtin.pixiv._credentials import pixiv_credential_flows
-
-        flows = pixiv_credential_flows()
-        login_flow = next(f for f in flows if f.flow_type == "login")
-
-        assert login_flow.login_endpoint is not None
-        assert "pixiv" in login_flow.login_endpoint
-
-        field_names = [f.name for f in login_flow.fields]
-        assert "phpsessid" in field_names
 
 
 # ---------------------------------------------------------------------------

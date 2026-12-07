@@ -66,6 +66,47 @@ async def _insert_subscription(
     return result.scalar_one()
 
 
+async def _insert_gallery_row(
+    db_session,
+    source_id: str,
+    title: str,
+    deleted: bool = False,
+    created_by: int | None = None,
+    visibility: str = "private",
+) -> int:
+    """Insert a gallery directly and return its id."""
+    result = await db_session.execute(
+        text(
+            "INSERT INTO galleries (source, source_id, title, pages, download_status, tags_array, "
+            "deleted_at, created_by_user_id, visibility) "
+            "VALUES ('x', :sid, :t, 1, 'complete', '[]', "
+            ":del, :cb, :vis) RETURNING id"
+        ),
+        {
+            "sid": source_id,
+            "t": title,
+            "del": "2026-01-01 00:00:00" if deleted else None,
+            "cb": created_by,
+            "vis": visibility,
+        },
+    )
+    await db_session.commit()
+    return result.scalar_one()
+
+
+async def _insert_job_with_gallery(db_session, sub_id: int, gallery_id: int, created_at: str, user_id: int = 1) -> str:
+    job_id = str(uuid.uuid4())
+    await db_session.execute(
+        text(
+            "INSERT INTO download_jobs (id, url, status, progress, subscription_id, user_id, created_at, gallery_id) "
+            "VALUES (:jid, 'https://example.com/dl', 'done', '{}', :sid, :uid, :ts, :gid)"
+        ),
+        {"jid": job_id, "sid": sub_id, "uid": user_id, "ts": created_at, "gid": gallery_id},
+    )
+    await db_session.commit()
+    return job_id
+
+
 # ---------------------------------------------------------------------------
 # GET /api/subscriptions/
 # ---------------------------------------------------------------------------
@@ -107,6 +148,43 @@ class TestListSubscriptions:
         sub = resp.json()["subscriptions"][0]
         for field in ("id", "name", "url", "source", "enabled", "auto_download", "cron_expr"):
             assert field in sub
+
+    async def test_list_subscriptions_newest_job_gallery_trashed_falls_back_to_older_live_gallery(
+        self, client, db_session
+    ):
+        """Latest job whose gallery is VISIBLE wins: a trashed newer gallery is skipped."""
+        await _ensure_user(db_session)
+        sub = await _insert_subscription(db_session)
+        live = await _insert_gallery_row(db_session, "live", "Live")
+        trashed = await _insert_gallery_row(db_session, "trashed", "Trashed", deleted=True)
+        await _insert_job_with_gallery(db_session, sub, live, "2026-01-01 00:00:00")
+        await _insert_job_with_gallery(db_session, sub, trashed, "2026-01-02 00:00:00")
+
+        resp = await client.get("/api/subscriptions/")
+        row = next(s for s in resp.json()["subscriptions"] if s["id"] == sub)
+        assert row["gallery_id"] == live
+
+    async def test_list_subscriptions_jobs_tied_on_created_at_higher_job_id_gallery_wins(self, client, db_session):
+        """Tie on created_at breaks by job id DESC (the rewrite's row_number order)."""
+        await _ensure_user(db_session)
+        sub = await _insert_subscription(db_session)
+        g1 = await _insert_gallery_row(db_session, "g1", "G1")
+        g2 = await _insert_gallery_row(db_session, "g2", "G2")
+        ids = sorted([str(uuid.uuid4()), str(uuid.uuid4())])
+        for jid, gid in zip(ids, (g1, g2), strict=True):  # higher job id -> g2
+            await db_session.execute(
+                text(
+                    "INSERT INTO download_jobs (id, url, status, progress, subscription_id, user_id, created_at, "
+                    "gallery_id) VALUES (:jid, 'https://example.com/dl', 'done', '{}', :sid, 1, "
+                    "'2026-01-01 00:00:00', :gid)"
+                ),
+                {"jid": jid, "sid": sub, "gid": gid},
+            )
+        await db_session.commit()
+
+        resp = await client.get("/api/subscriptions/")
+        row = next(s for s in resp.json()["subscriptions"] if s["id"] == sub)
+        assert row["gallery_id"] == g2
 
     async def test_list_subscriptions_filter_by_source(self, client, db_session):
         """?source= filters results to matching source only."""
@@ -186,6 +264,73 @@ class TestListSubscriptions:
         second = await client.get("/api/subscriptions/")
         second_sub = next(item for item in second.json()["subscriptions"] if item["id"] == sub_id)
         assert second_sub["gallery_title"] == "Renamed Gallery"
+
+    async def _insert_gallery(self, db_session, *, source, source_id, source_url, deleted=False) -> int:
+        gallery_id = (
+            await db_session.execute(
+                text(
+                    "INSERT INTO galleries (source, source_id, source_url, title, deleted_at) "
+                    "VALUES (:s, :sid, :u, 'Pre-existing', :d) RETURNING id"
+                ),
+                {"s": source, "sid": source_id, "u": source_url, "d": "2026-01-01 00:00:00" if deleted else None},
+            )
+        ).scalar_one()
+        await db_session.commit()
+        return gallery_id
+
+    async def test_list_links_gallery_from_plain_download_when_url_spelling_differs(self, client, db_session):
+        """A gallery made by a non-subscription download links to a new subscription whose URL spells the same account differently (weibo.cn vs weibo.com) and has no job yet."""
+        await _ensure_user(db_session)
+        gallery_id = await self._insert_gallery(
+            db_session,
+            source="weibo",
+            source_id="3802725779",
+            source_url="https://weibo.com/u/3802725779?tabtype=album",
+        )
+        sub_id = await _insert_subscription(
+            db_session, url="https://weibo.cn/u/3802725779?tabtype=album", source="weibo"
+        )
+
+        with patch("routers.subscriptions_list.account_gallery_key", return_value=("weibo", "3802725779")):
+            resp = await client.get("/api/subscriptions/")
+
+        sub = next(item for item in resp.json()["subscriptions"] if item["id"] == sub_id)
+        assert sub["gallery_id"] == gallery_id
+
+    async def test_list_does_not_link_trashed_gallery_by_identity(self, client, db_session):
+        """A gallery in the trash must not be offered as the subscription's gallery."""
+        await _ensure_user(db_session)
+        await self._insert_gallery(
+            db_session,
+            source="weibo",
+            source_id="3802725780",
+            source_url="https://weibo.com/u/3802725780",
+            deleted=True,
+        )
+        sub_id = await _insert_subscription(db_session, url="https://weibo.cn/u/3802725780", source="weibo")
+
+        with patch("routers.subscriptions_list.account_gallery_key", return_value=("weibo", "3802725780")):
+            resp = await client.get("/api/subscriptions/")
+
+        sub = next(item for item in resp.json()["subscriptions"] if item["id"] == sub_id)
+        assert "gallery_id" not in sub
+
+    async def test_list_does_not_link_other_account_gallery_by_identity(self, client, db_session):
+        """Only the same (source, source_id) links; another account's gallery does not."""
+        await _ensure_user(db_session)
+        await self._insert_gallery(
+            db_session,
+            source="weibo",
+            source_id="1111111111",
+            source_url="https://weibo.com/u/1111111111",
+        )
+        sub_id = await _insert_subscription(db_session, url="https://weibo.cn/u/2222222222", source="weibo")
+
+        with patch("routers.subscriptions_list.account_gallery_key", return_value=("weibo", "2222222222")):
+            resp = await client.get("/api/subscriptions/")
+
+        sub = next(item for item in resp.json()["subscriptions"] if item["id"] == sub_id)
+        assert "gallery_id" not in sub
 
 
 # ---------------------------------------------------------------------------
@@ -284,7 +429,7 @@ class TestCreateSubscriptionDefaultCron:
     """A subscription created without cron_expr is scheduled weekly, not every 2h."""
 
     async def test_create_without_cron_uses_weekly_default(self, client, db_session):
-        from routers import subscriptions as router_mod
+        from routers import subscriptions_create as router_mod
 
         await _ensure_user(db_session)
         captured: dict = {}
@@ -302,7 +447,7 @@ class TestCreateSubscriptionDefaultCron:
         assert captured["auto_download"] is False
 
     async def test_create_with_explicit_cron_keeps_it(self, client, db_session):
-        from routers import subscriptions as router_mod
+        from routers import subscriptions_create as router_mod
 
         await _ensure_user(db_session)
         captured: dict = {}
@@ -334,7 +479,7 @@ class TestSubscriptionUpsertRefreshesSchedule:
     def test_conflict_update_refreshes_next_check_at(self):
         from datetime import UTC, datetime
 
-        from routers.subscriptions import _build_subscription_upsert
+        from routers.subscriptions_create import _build_subscription_upsert
 
         stmt = _build_subscription_upsert(
             user_id=1,
@@ -352,7 +497,7 @@ class TestSubscriptionUpsertRefreshesSchedule:
     def test_conflict_update_refreshes_source(self):
         from datetime import UTC, datetime
 
-        from routers.subscriptions import _build_subscription_upsert
+        from routers.subscriptions_create import _build_subscription_upsert
 
         stmt = _build_subscription_upsert(
             user_id=1,
@@ -371,7 +516,7 @@ class TestSubscriptionUpsertRefreshesSchedule:
         """group_id must be preserved on conflict (moves go via PATCH/bulk-move)."""
         from datetime import UTC, datetime
 
-        from routers.subscriptions import _build_subscription_upsert
+        from routers.subscriptions_create import _build_subscription_upsert
 
         stmt = _build_subscription_upsert(
             user_id=1,
@@ -524,6 +669,41 @@ class TestLatestJobs:
         resp = await client.get("/api/subscriptions/latest-jobs")
         assert resp.status_code == 200
         assert resp.json()["jobs"] == {}
+
+    async def test_latest_jobs_trashed_gallery_has_no_gallery_source_keys(self, client, db_session):
+        await _ensure_user(db_session)
+        sub = await _insert_subscription(db_session)
+        g = await _insert_gallery_row(db_session, "t1", "Trashed", deleted=True)
+        await _insert_job_with_gallery(db_session, sub, g, "2026-01-01 00:00:00")
+
+        job = (await client.get("/api/subscriptions/latest-jobs")).json()["jobs"][str(sub)]
+        assert "gallery_source" not in job
+        assert "gallery_source_id" not in job
+        assert "gallery_title" not in job
+
+    async def test_latest_jobs_other_users_private_gallery_hidden_from_non_admin(self, make_client, db_session):
+        await _ensure_user(db_session)
+        await _ensure_user(db_session, user_id=2)
+        sub = await _insert_subscription(db_session, user_id=2)
+        g = await _insert_gallery_row(db_session, "p1", "Private", created_by=1, visibility="private")
+        await _insert_job_with_gallery(db_session, sub, g, "2026-01-01 00:00:00", user_id=2)
+
+        async with make_client(user_id=2, role="member") as ac:
+            job = (await ac.get("/api/subscriptions/latest-jobs")).json()["jobs"][str(sub)]
+        assert "gallery_source" not in job
+        assert "gallery_source_id" not in job
+        assert "gallery_title" not in job
+
+    async def test_latest_jobs_visible_gallery_includes_gallery_title(self, client, db_session):
+        await _ensure_user(db_session)
+        sub = await _insert_subscription(db_session)
+        g = await _insert_gallery_row(db_session, "v1", "Visible Title")
+        await _insert_job_with_gallery(db_session, sub, g, "2026-01-01 00:00:00")
+
+        job = (await client.get("/api/subscriptions/latest-jobs")).json()["jobs"][str(sub)]
+        assert job["gallery_source"] == "x"
+        assert job["gallery_source_id"] == "v1"
+        assert job["gallery_title"] == "Visible Title"
 
     async def test_latest_jobs_same_batch_returns_running_job_not_arbitrary_queued(self, client, db_session):
         """A discovery batch shares one created_at and has random uuid4 ids."""
@@ -947,7 +1127,7 @@ class TestDeleteSubscription:
         session = _Session()
 
         with (
-            patch("routers.subscriptions.async_session", return_value=session),
+            patch("routers.subscriptions_manage.async_session", return_value=session),
             patch("core.redis_client.get_redis", return_value=mock_redis),
             patch("core.events.emit_safe", new_callable=AsyncMock),
         ):
@@ -1017,7 +1197,7 @@ class TestDeleteSubscription:
         mock_redis.setex = AsyncMock(side_effect=RuntimeError("redis unavailable"))
 
         with (
-            patch("routers.subscriptions.async_session", return_value=session),
+            patch("routers.subscriptions_manage.async_session", return_value=session),
             patch("core.redis_client.get_redis", return_value=mock_redis),
             pytest.raises(RuntimeError, match="redis unavailable"),
         ):
@@ -1225,3 +1405,217 @@ class TestCreateSubscriptionRejectDuplicate:
         resp = await client.post("/api/subscriptions/", json={"url": url})
 
         assert resp.status_code != 409
+
+
+class TestCreateSubscriptionSameAccountDifferentSpelling:
+    """One account is one subscription, whether the URL says www, http or another host."""
+
+    @staticmethod
+    def _key_for(url: str):
+        """Stand-in for gallery-dl's matcher: account name is the last path segment."""
+        host = url.split("//", 1)[-1].split("/", 1)[0]
+        name = url.rstrip("/").rsplit("/", 1)[-1]
+        site = "instagram" if "instagram" in host else "facebook"
+        return (site, name)
+
+    @staticmethod
+    def _detect(url: str):
+        return "instagram" if "instagram" in url else "facebook"
+
+    async def _post(self, client, url: str, **extra):
+        with (
+            patch("routers.subscriptions_create.account_gallery_key", side_effect=self._key_for),
+            patch("services.download_mode.account_gallery_key", side_effect=self._key_for),
+            patch("routers.subscriptions_create.detect_source", side_effect=self._detect),
+        ):
+            return await client.post("/api/subscriptions/", json={"url": url, **extra})
+
+    async def test_reject_duplicate_www_spelling_of_legacy_subscription_returns_409(self, client, db_session):
+        """A row saved before source_id was recorded is still matched by resolving its URL."""
+        await _ensure_user(db_session)
+        sub_id = await _insert_subscription(
+            db_session, url="https://instagram.com/ruby_love7777", name="Ruby", source="instagram"
+        )
+
+        resp = await self._post(client, "https://www.instagram.com/ruby_love7777", reject_duplicate=True)
+
+        assert resp.status_code == 409
+        assert resp.json()["detail"] == {
+            "code": "subscription_exists",
+            "subscription_id": sub_id,
+            "name": "Ruby",
+            "url": "https://instagram.com/ruby_love7777",
+        }
+
+    async def test_reject_duplicate_matches_recorded_source_id_without_resolving_the_stored_url(
+        self, client, db_session
+    ):
+        """A row that carries source_id is matched on it, so its own URL need not resolve."""
+        await _ensure_user(db_session)
+        sub_id = await _insert_subscription(
+            db_session, url="https://example.invalid/unresolvable", name="Recorded", source="instagram"
+        )
+        await db_session.execute(
+            text("UPDATE subscriptions SET source_id = 'ruby_love7777' WHERE id = :i"), {"i": sub_id}
+        )
+        await db_session.commit()
+
+        resp = await self._post(client, "https://www.instagram.com/ruby_love7777", reject_duplicate=True)
+
+        assert resp.status_code == 409
+        assert resp.json()["detail"]["subscription_id"] == sub_id
+
+    async def test_without_reject_duplicate_same_account_reuses_existing_and_creates_nothing(self, client, db_session):
+        """Callers that did not opt in get the existing subscription back, not a second row."""
+        await _ensure_user(db_session)
+        sub_id = await _insert_subscription(db_session, url="https://instagram.com/ruby_love7777", source="instagram")
+
+        resp = await self._post(client, "https://www.instagram.com/ruby_love7777")
+
+        assert resp.status_code == 200
+        assert resp.json()["id"] == sub_id
+        assert resp.json()["duplicate"] is True
+        listed = (await client.get("/api/subscriptions/")).json()["subscriptions"]
+        assert [item["id"] for item in listed] == [sub_id]
+
+    async def test_different_account_on_same_site_is_not_refused(self, client, db_session):
+        await _ensure_user(db_session)
+        await _insert_subscription(db_session, url="https://instagram.com/ruby_love7777", source="instagram")
+
+        resp = await self._post(client, "https://www.instagram.com/someone_else", reject_duplicate=True)
+
+        # 500 is the SQLite pg_insert limitation; what matters is not refusing.
+        assert resp.status_code != 409
+
+    async def test_same_account_name_on_another_site_is_not_refused(self, client, db_session):
+        """Account names are only unique per site."""
+        await _ensure_user(db_session)
+        await _insert_subscription(db_session, url="https://instagram.com/ruby_love7777", source="instagram")
+
+        resp = await self._post(client, "https://www.facebook.com/ruby_love7777", reject_duplicate=True)
+
+        assert resp.status_code != 409
+
+    async def test_same_account_of_another_user_is_not_refused(self, client, db_session):
+        await _ensure_user(db_session)
+        await _ensure_user(db_session, user_id=2)
+        await _insert_subscription(db_session, user_id=2, url="https://instagram.com/ruby_love7777", source="instagram")
+
+        resp = await self._post(client, "https://www.instagram.com/ruby_love7777", reject_duplicate=True)
+
+        assert resp.status_code != 409
+
+    def test_upsert_records_account_source_id(self):
+        """New rows store the account identity so later spellings match without re-resolving."""
+        from datetime import UTC, datetime
+
+        from sqlalchemy.dialects import postgresql
+
+        from routers.subscriptions_create import _build_subscription_upsert
+
+        stmt = _build_subscription_upsert(
+            user_id=1,
+            url="https://www.instagram.com/ruby_love7777",
+            name=None,
+            source="instagram",
+            auto_download=False,
+            cron_expr="0 */2 * * *",
+            next_check=datetime.now(UTC),
+            group_id=None,
+            source_id="ruby_love7777",
+        )
+
+        params = stmt.compile(dialect=postgresql.dialect()).params
+        assert params["source_id"] == "ruby_love7777"
+
+
+class TestCreateSubscriptionWarnExistingGallery:
+    """``warn_existing_gallery`` tells the form that a plain download already holds this account."""
+
+    _KEY = ("weibo", "3802725779")
+
+    async def _insert_gallery(self, db_session, *, deleted: bool = False) -> int:
+        gallery_id = (
+            await db_session.execute(
+                text(
+                    "INSERT INTO galleries (source, source_id, source_url, title, pages, download_status, deleted_at) "
+                    "VALUES ('weibo', '3802725779', 'https://weibo.com/u/3802725779', 'Held', 8827, 'complete', :d) "
+                    "RETURNING id"
+                ),
+                {"d": "2026-01-01 00:00:00" if deleted else None},
+            )
+        ).scalar_one()
+        await db_session.commit()
+        return gallery_id
+
+    async def test_warn_existing_gallery_account_url_with_prior_download_returns_409_without_creating(
+        self, client, db_session
+    ):
+        """A different spelling of the account URL still hits the held gallery, and nothing is created."""
+        await _ensure_user(db_session)
+        gallery_id = await self._insert_gallery(db_session)
+        url = "https://weibo.cn/u/3802725779?tabtype=album"
+
+        with patch("routers.subscriptions_create.account_gallery_key", return_value=self._KEY):
+            resp = await client.post("/api/subscriptions/", json={"url": url, "warn_existing_gallery": True})
+
+        assert resp.status_code == 409
+        detail = resp.json()["detail"]
+        assert detail["code"] == "gallery_exists"
+        assert detail["gallery_id"] == gallery_id
+        assert (detail["source"], detail["source_id"], detail["pages"]) == ("weibo", "3802725779", 8827)
+        listed = (await client.get("/api/subscriptions/")).json()["subscriptions"]
+        assert all(item["url"] != normalize_subscription_url(url) for item in listed)
+
+    async def test_without_warn_existing_gallery_prior_download_is_not_refused(self, client, db_session):
+        """Callers that did not opt in (batch import, API) are never refused over a held gallery."""
+        await _ensure_user(db_session)
+        await self._insert_gallery(db_session)
+
+        with patch("routers.subscriptions_create.account_gallery_key", return_value=self._KEY):
+            resp = await client.post("/api/subscriptions/", json={"url": "https://weibo.cn/u/3802725779"})
+
+        # 500 is the SQLite pg_insert limitation; what matters is not refusing.
+        assert resp.status_code != 409
+
+    async def test_warn_existing_gallery_trashed_gallery_is_not_reported(self, client, db_session):
+        """A gallery in the trash is not something the user has to be warned about."""
+        await _ensure_user(db_session)
+        await self._insert_gallery(db_session, deleted=True)
+
+        with patch("routers.subscriptions_create.account_gallery_key", return_value=self._KEY):
+            resp = await client.post(
+                "/api/subscriptions/", json={"url": "https://weibo.cn/u/3802725779", "warn_existing_gallery": True}
+            )
+
+        assert resp.status_code != 409
+
+    async def test_warn_existing_gallery_non_account_url_is_not_reported(self, client, db_session):
+        """A URL that names no account has no gallery of its own, so there is nothing to warn about."""
+        await _ensure_user(db_session)
+        await self._insert_gallery(db_session)
+
+        with patch("routers.subscriptions_create.account_gallery_key", return_value=None):
+            resp = await client.post(
+                "/api/subscriptions/", json={"url": "https://weibo.cn/search?q=x", "warn_existing_gallery": True}
+            )
+
+        assert resp.status_code != 409
+
+    async def test_warn_existing_gallery_existing_subscription_answers_subscription_exists_first(
+        self, client, db_session
+    ):
+        """The more specific refusal wins when the URL already has a subscription."""
+        await _ensure_user(db_session)
+        await self._insert_gallery(db_session)
+        url = "https://weibo.cn/u/3802725779"
+        await _insert_subscription(db_session, url=url, source="weibo")
+
+        with patch("routers.subscriptions_create.account_gallery_key", return_value=self._KEY):
+            resp = await client.post(
+                "/api/subscriptions/",
+                json={"url": url, "reject_duplicate": True, "warn_existing_gallery": True},
+            )
+
+        assert resp.status_code == 409
+        assert resp.json()["detail"]["code"] == "subscription_exists"

@@ -145,7 +145,7 @@ describe('useArtistImages', () => {
   })
 
   it('test_useArtistImages_fetcher_callsApiLibraryGetArtistImagesWithArtistIdAndParams', async () => {
-    const params = { page: 1, limit: 50, sort: 'newest' as const }
+    const params = { page: 1, limit: 50, sort: 'title' as const, dir: 'desc' as const }
     useArtistImages('pixiv:999', params)
     // fetcher destructures the SWR key for the id; params come from the closure
     await lastSwrCall().fetcher!(['artist-images', 'pixiv:999', JSON.stringify(params)])

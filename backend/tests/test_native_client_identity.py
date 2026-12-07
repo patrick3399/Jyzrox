@@ -9,12 +9,14 @@ was built with is recorded before the swap, which tells a Chrome client from a
 plain one. Header order and the TLS fingerprint are covered in test_browser_http.
 """
 
+import json
 import re
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
 import requests
+from cryptography.hazmat.primitives.asymmetric import ec
 from requests.adapters import BaseAdapter
 
 from core.client_identity import (
@@ -24,7 +26,9 @@ from core.client_identity import (
     browser_base_headers,
     browser_headers,
     pixiv_app_headers,
+    pixiv_app_token_headers,
 )
+from services import fanbox_session as fs
 from services.browser_http import ImpersonatingTransport
 
 _RealAsyncClient = httpx.AsyncClient
@@ -120,6 +124,27 @@ def _assert_chrome(request: httpx.Request, kind, site, *, referer=None, origin=N
 def _assert_pixiv_app_identity(headers) -> None:
     for name, value in pixiv_app_headers().items():
         assert headers[name] == value, name
+
+
+def _assert_signed_token_headers(headers) -> None:
+    """The /auth/token request must carry a correctly signed client time."""
+    import hashlib
+
+    _assert_pixiv_app_identity(headers)
+    secret = "28c1fdd170a5204386cb1313c7077b34f83e4aaf4aa829ce78c231e05b0bae2c"
+    client_time = headers["X-Client-Time"]
+    assert client_time.endswith("+00:00")
+    assert headers["X-Client-Hash"] == hashlib.md5((client_time + secret).encode("utf-8")).hexdigest()
+
+
+def test_pixiv_app_token_headers_sign_the_client_time():
+    """Regression: oauth.secure.pixiv.net/auth/token returns 400 without a valid
+    X-Client-Time/X-Client-Hash pair. pixivpy3 signs them for the refresh-token
+    grant, so the app path works; the manual authorization_code exchange (web
+    OAuth, PHPSESSID cookie flow) was sending plain pixiv_app_headers() with no
+    signature, so every code exchange failed with 400 once a real code reached
+    it. The signed headers must extend, not replace, the app identity."""
+    _assert_signed_token_headers(pixiv_app_token_headers())
 
 
 # ---------------------------------------------------------------------------
@@ -270,8 +295,8 @@ async def test_eh_thumbnail_proxy_is_a_chrome_image_load(client, mock_redis):
     recorder = _Recorder()
 
     with (
-        patch("plugins.builtin.ehentai.browse._is_private", return_value=True),
-        patch("plugins.builtin.ehentai.browse.get_credential", new_callable=AsyncMock, return_value=None),
+        patch("plugins.builtin.ehentai._browse_thumb._is_private", return_value=True),
+        patch("plugins.builtin.ehentai._browse_thumb.get_credential", new_callable=AsyncMock, return_value=None),
         patch("httpx.AsyncClient", recorder.client_class),
     ):
         resp = await client.get("/api/eh/thumb-proxy", params={"url": "https://ehgt.org/t/00/01.jpg"})
@@ -300,8 +325,8 @@ async def test_eh_password_login_requests_are_chrome_navigations(client):
     eh_client.get_account_info = AsyncMock(return_value={})
 
     with (
-        patch("routers.settings.set_credential", new_callable=AsyncMock),
-        patch("routers.settings.EhClient", return_value=eh_client),
+        patch("routers.settings_credentials_eh.set_credential", new_callable=AsyncMock),
+        patch("routers.settings_credentials_eh.EhClient", return_value=eh_client),
         patch("httpx.AsyncClient", recorder.client_class),
     ):
         resp = await client.post(
@@ -333,6 +358,7 @@ async def test_fanbox_api_calls_are_chrome_fetches_and_media_are_image_loads(mon
     from plugins.builtin.fanbox.policy import FanboxDownloadPolicy
     from plugins.builtin.fanbox.source import FanboxSourcePlugin
 
+    blob = json.dumps({"sessid": "s", "key_pem": fs._dump_key(ec.generate_private_key(ec.SECP256R1()))})
     media_url = "https://downloads.fanbox.cc/images/post/42/1.jpeg"
     post = {
         "id": "42",
@@ -354,10 +380,11 @@ async def test_fanbox_api_calls_are_chrome_fetches_and_media_are_image_loads(mon
     monkeypatch.setattr(httpx, "AsyncClient", recorder.client_class)
     plugin = FanboxSourcePlugin()
 
-    result = await plugin.download(
-        "https://www.fanbox.cc/@artist/posts/42", tmp_path, credentials={"fanboxsessid": "s"}
-    )
-    await plugin.discover_posts("https://www.fanbox.cc/@artist", None, FanboxDownloadPolicy(), None)
+    result = await plugin.download("https://www.fanbox.cc/@artist/posts/42", tmp_path, credentials=blob)
+    # Pass the manual FANBOXSESSID so resolve_cookies_and_session short-circuits
+    # on it; without credentials it would try to mint a session and read the
+    # credentials table, which this identity test's sqlite does not create.
+    await plugin.discover_posts("https://www.fanbox.cc/@artist", None, FanboxDownloadPolicy(), blob)
 
     assert result.downloaded == 1
     recorder.assert_all_impersonate_chrome()
@@ -405,7 +432,7 @@ async def test_pixiv_public_ranking_is_a_chrome_fetch(client):
     recorder = _Recorder(lambda request: httpx.Response(200, json={"contents": []}))
 
     with (
-        patch("plugins.builtin.pixiv._browse.get_credential", new_callable=AsyncMock, return_value=None),
+        patch("plugins.builtin.pixiv._browse_common.get_credential", new_callable=AsyncMock, return_value=None),
         patch("httpx.AsyncClient", recorder.client_class),
     ):
         resp = await client.get("/api/pixiv/ranking", params={"mode": "daily"})
@@ -424,7 +451,7 @@ async def test_pixiv_anonymous_image_fallback_is_a_chrome_image_load(client):
         patch("services.cache.get_pixiv_image_cache", new_callable=AsyncMock, return_value=None),
         patch("services.cache.set_pixiv_image_cache", new_callable=AsyncMock),
         patch("core.rate_limit.check_rate_limit", new_callable=AsyncMock),
-        patch("plugins.builtin.pixiv._browse.get_credential", new_callable=AsyncMock, return_value=None),
+        patch("plugins.builtin.pixiv._browse_common.get_credential", new_callable=AsyncMock, return_value=None),
         patch("httpx.AsyncClient", recorder.client_class),
     ):
         resp = await client.get(
@@ -492,7 +519,7 @@ async def test_pixiv_credential_verify_uses_the_app_identity_client():
 async def test_saving_pixiv_refresh_token_verifies_with_the_app_identity_client(client):
     sent: list = []
     with (
-        patch("routers.settings.set_credential", new_callable=AsyncMock),
+        patch("routers.settings_credentials_pixiv.set_credential", new_callable=AsyncMock),
         patch("services.pixiv_client.new_app_api", _recording_app_api(sent)),
         patch("pixivpy3.AppPixivAPI", side_effect=AssertionError("bare pixivpy3 client")),
     ):
@@ -510,7 +537,7 @@ async def test_pixiv_oauth_callback_exchanges_code_with_the_app_identity(client)
     recorder = _Recorder(lambda request: httpx.Response(200, json={"refresh_token": "rt", "user": {"name": "u"}}))
 
     with (
-        patch("routers.settings.set_credential", new_callable=AsyncMock),
+        patch("routers.settings_credentials_pixiv.set_credential", new_callable=AsyncMock),
         patch("httpx.AsyncClient", recorder.client_class),
     ):
         resp = await client.post(
@@ -519,32 +546,5 @@ async def test_pixiv_oauth_callback_exchanges_code_with_the_app_identity(client)
 
     assert resp.status_code == 200
     assert str(recorder.requests[0].url) == "https://oauth.secure.pixiv.net/auth/token"
-    _assert_pixiv_app_identity(recorder.requests[0].headers)
+    _assert_signed_token_headers(recorder.requests[0].headers)
     assert recorder.transports == [None]
-
-
-async def test_pixiv_cookie_login_uses_chrome_for_the_web_session_and_the_app_for_the_token(client):
-    """The PHPSESSID request is a browser navigation; the token exchange is the app."""
-
-    def respond(request: httpx.Request) -> httpx.Response:
-        if request.url.host == "accounts.pixiv.net":
-            callback = "https://app-api.pixiv.net/web/v1/users/auth/pixiv/callback?code=abc"
-            return httpx.Response(302, headers={"Location": callback})
-        return httpx.Response(200, json={"refresh_token": "rt", "user": {"name": "u"}})
-
-    recorder = _Recorder(respond)
-    with (
-        patch("routers.settings.set_credential", new_callable=AsyncMock),
-        patch("httpx.AsyncClient", recorder.client_class),
-    ):
-        resp = await client.post("/api/settings/credentials/pixiv/cookie", json={"phpsessid": "session"})
-
-    assert resp.status_code == 200
-    web, token = recorder.requests
-    web_transport, token_transport = recorder.transports
-    assert web.url.host == "accounts.pixiv.net"
-    assert isinstance(web_transport, ImpersonatingTransport)
-    _assert_chrome(web, "document", "none")
-    assert token.url.host == "oauth.secure.pixiv.net"
-    assert token_transport is None
-    _assert_pixiv_app_identity(token.headers)

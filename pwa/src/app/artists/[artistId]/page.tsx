@@ -23,6 +23,9 @@ import {
 import { toast } from 'sonner'
 import { PageContainer } from '@/components/layout/PageContainer'
 import { Button } from '@/components/ui/button'
+import { sourceColorClass, sourceDisplayName } from '@/lib/sourceStyle'
+import { ARTIST_SORTS, artistReaderHref, parseArtistOrder } from '@/lib/artistOrder'
+import type { ArtistOrder, ArtistSort } from '@/lib/types'
 
 function getGalleryColCount() {
   if (typeof window === 'undefined') return 4
@@ -37,14 +40,19 @@ function getGalleryColCount() {
 
 type ViewTab = 'galleries' | 'images'
 
-const SOURCE_COLORS: Record<string, string> = {
-  pixiv: 'bg-blue-500/20 text-blue-400',
-  ehentai: 'bg-orange-500/20 text-orange-400',
-  twitter: 'bg-sky-500/20 text-sky-400',
-}
-
 const GALLERY_PAGE_SIZE = 48
 const IMAGE_PAGE_SIZE = 40
+
+const SORT_LABELS: Record<ArtistSort, () => string> = {
+  posted_at: () => t('artists.sortPostedDate'),
+  title: () => t('artists.sortTitle'),
+  added_at: () => t('artists.sortDateAdded'),
+}
+
+/** Keeps the grid's window shortcuts off the keys a focused control uses itself. */
+function keepKeysInControl(e: React.KeyboardEvent) {
+  if (e.key === 'Enter' || e.key.startsWith('Arrow')) e.stopPropagation()
+}
 
 function ArtistDetailPageInner() {
   useLocale()
@@ -55,7 +63,8 @@ function ArtistDetailPageInner() {
 
   const [activeTab, setActiveTab] = useState<ViewTab>('galleries')
   const [imagePage, setImagePage] = useState(0)
-  const [imageSort, setImageSort] = useState<'newest' | 'oldest'>('newest')
+  // Not remembered: every visit starts from the default order.
+  const [order, setOrder] = useState<ArtistOrder>(() => parseArtistOrder())
   const [colCount, setColCount] = useState(getGalleryColCount)
 
   useEffect(() => {
@@ -83,7 +92,13 @@ function ArtistDetailPageInner() {
   } = useInfiniteLibraryGalleries({
     artist: artistId,
     limit: GALLERY_PAGE_SIZE,
+    sort: order.sort,
+    dir: order.dir,
   })
+
+  // Also keys the grid: VirtualGrid asks for more once per item count, so a
+  // cached order with the same count would inherit that closed gate.
+  const orderKey = `${order.sort}:${order.dir}`
 
   const { focusedIndex } = useGridKeyboard({
     totalItems: galleries.length,
@@ -93,6 +108,7 @@ function ArtistDetailPageInner() {
       if (g) router.push(galleryHref(g.source, g.source_id))
     },
     enabled: activeTab === 'galleries',
+    resetKey: orderKey,
   })
 
   const {
@@ -102,11 +118,17 @@ function ArtistDetailPageInner() {
   } = useArtistImages(artistId, {
     page: imagePage,
     limit: IMAGE_PAGE_SIZE,
-    sort: imageSort,
+    sort: order.sort,
+    dir: order.dir,
   })
 
+  const changeOrder = (next: ArtistOrder) => {
+    setOrder(next)
+    setImagePage(0)
+  }
+
   const handleReadAll = () => {
-    router.push(`/reader/artist/${encodeURIComponent(artistId)}`)
+    router.push(artistReaderHref(artistId, order))
   }
 
   return (
@@ -125,9 +147,9 @@ function ArtistDetailPageInner() {
               </h1>
               {summary?.source && (
                 <span
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${SOURCE_COLORS[summary.source] ?? 'bg-vault-text-secondary/20 text-vault-text-secondary'}`}
+                  className={`px-2 py-0.5 rounded-full border text-[10px] font-bold uppercase ${sourceColorClass(summary.source)}`}
                 >
-                  {summary.source}
+                  {sourceDisplayName(summary.source)}
                 </span>
               )}
             </div>
@@ -212,30 +234,58 @@ function ArtistDetailPageInner() {
         )}
       </div>
 
-      {/* Tab Switcher */}
-      <div className="flex gap-1 bg-vault-card border border-vault-border rounded-lg p-1 w-fit">
-        <button
-          onClick={() => setActiveTab('galleries')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-md text-sm font-medium transition-colors ${
-            activeTab === 'galleries'
-              ? 'bg-vault-accent text-white'
-              : 'text-vault-text-secondary hover:text-vault-text'
-          }`}
-        >
-          <Grid size={15} />
-          {t('artists.viewGalleries')}
-        </button>
-        <button
-          onClick={() => setActiveTab('images')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-md text-sm font-medium transition-colors ${
-            activeTab === 'images'
-              ? 'bg-vault-accent text-white'
-              : 'text-vault-text-secondary hover:text-vault-text'
-          }`}
-        >
-          <ImageIcon size={15} />
-          {t('artists.viewImages')}
-        </button>
+      {/* Tab switcher and the order shared by both tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex gap-1 bg-vault-card border border-vault-border rounded-lg p-1 w-fit">
+          <button
+            onClick={() => setActiveTab('galleries')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-md text-sm font-medium transition-colors ${
+              activeTab === 'galleries'
+                ? 'bg-vault-accent text-white'
+                : 'text-vault-text-secondary hover:text-vault-text'
+            }`}
+          >
+            <Grid size={15} />
+            {t('artists.viewGalleries')}
+          </button>
+          <button
+            onClick={() => setActiveTab('images')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-md text-sm font-medium transition-colors ${
+              activeTab === 'images'
+                ? 'bg-vault-accent text-white'
+                : 'text-vault-text-secondary hover:text-vault-text'
+            }`}
+          >
+            <ImageIcon size={15} />
+            {t('artists.viewImages')}
+          </button>
+        </div>
+
+        {/* ml-auto keeps it right-aligned when it wraps below the tabs. */}
+        <div className="flex gap-2 ml-auto" onKeyDown={keepKeysInControl}>
+          <select
+            aria-label={t('library.sort')}
+            value={order.sort}
+            // A new sort field starts at that field's default direction.
+            onChange={(e) => changeOrder(parseArtistOrder(e.target.value, null))}
+            className="px-3 py-2 bg-vault-input border border-vault-border rounded-lg text-sm text-vault-text focus:outline-none focus:ring-1 focus:ring-vault-accent"
+          >
+            {ARTIST_SORTS.map((sort) => (
+              <option key={sort} value={sort}>
+                {SORT_LABELS[sort]()}
+              </option>
+            ))}
+          </select>
+          <Button
+            variant="secondary"
+            size="icon"
+            aria-label={t('library.sortDirection')}
+            title={order.dir === 'asc' ? t('library.sortAscending') : t('library.sortDescending')}
+            onClick={() => changeOrder({ ...order, dir: order.dir === 'asc' ? 'desc' : 'asc' })}
+          >
+            {order.dir === 'asc' ? '↑' : '↓'}
+          </Button>
+        </div>
       </div>
 
       {/* Galleries Tab */}
@@ -250,6 +300,7 @@ function ArtistDetailPageInner() {
             </div>
           ) : (
             <VirtualGrid
+              key={orderKey}
               items={galleries}
               columns={{ base: 4, sm: 5, md: 6, lg: 8, xl: 10, xxl: 12 }}
               gap={6}
@@ -297,21 +348,6 @@ function ArtistDetailPageInner() {
       {/* Images Tab */}
       {activeTab === 'images' && (
         <div className="space-y-4">
-          {/* Sort controls */}
-          <div className="flex justify-end">
-            <select
-              value={imageSort}
-              onChange={(e) => {
-                setImageSort(e.target.value as 'newest' | 'oldest')
-                setImagePage(0)
-              }}
-              className="px-3 py-2 bg-vault-input border border-vault-border rounded-lg text-sm text-vault-text focus:outline-none focus:ring-1 focus:ring-vault-accent"
-            >
-              <option value="newest">{t('artists.sortNewest')}</option>
-              <option value="oldest">{t('artists.sortOldest')}</option>
-            </select>
-          </div>
-
           {imagesLoading ? (
             <div className="text-center py-12 text-vault-text-secondary">{t('common.loading')}</div>
           ) : !imagesData?.images?.length ? (
@@ -328,9 +364,7 @@ function ArtistDetailPageInner() {
                     <button
                       key={image.id}
                       onClick={() =>
-                        router.push(
-                          `/reader/artist/${encodeURIComponent(artistId)}?start=${globalIndex + 1}`,
-                        )
+                        router.push(artistReaderHref(artistId, order, globalIndex + 1))
                       }
                       className="aspect-square bg-vault-card border border-vault-border rounded-lg overflow-hidden hover:border-vault-accent/50 hover:shadow-md transition-all group relative"
                       title={t('artists.fromGallery', { title: image.gallery_title })}
