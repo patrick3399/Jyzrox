@@ -9,7 +9,10 @@ Strategy:
 - Patch get_redis / get_download_delay to avoid Redis connections.
 """
 
+import asyncio
 from unittest.mock import AsyncMock, patch
+
+import pytest
 
 # ---------------------------------------------------------------------------
 # Helpers / shared fixtures
@@ -849,3 +852,106 @@ class TestEhDownloaderFetchedCount:
             )
 
         assert result["fetched"] == result["downloaded"] == 3
+
+
+# ---------------------------------------------------------------------------
+# TestEhDownloaderControlCheckConcurrency
+# ---------------------------------------------------------------------------
+
+
+class TestEhDownloaderControlCheckConcurrency:
+    """Cancel/pause checks hit Redis, so they must obey the page concurrency.
+
+    Every page task starts at once. When the checks ran before the semaphore, a
+    1104-page gallery opened about a thousand Redis connections in one burst; the
+    pool never closes them, so the worker sat at its file limit until restarted.
+    """
+
+    @staticmethod
+    async def _run_large_gallery(tmp_path, *, pages=60, concurrency=3, **kwargs):
+        from services.eh_downloader import download_eh_gallery
+
+        real_sleep = asyncio.sleep
+
+        async def _download(*_args, **_kwargs):
+            # Yield like real I/O; otherwise each page runs to completion alone.
+            await real_sleep(0)
+            return _FAKE_IMAGE_BYTES, "image/jpeg", "jpg"
+
+        mock_client = _make_eh_client_mock()
+        mock_client.download_image_with_retry = AsyncMock(side_effect=_download)
+        token_map = {n: f"token{n}" for n in range(1, pages + 1)}
+        meta = {**_FAKE_META, "pages": pages}
+        with (
+            patch("services.eh_downloader.EhClient", return_value=mock_client),
+            patch("services.eh_downloader.cache.get_gallery_cache", new_callable=AsyncMock, return_value=meta),
+            patch("services.eh_downloader.cache.get_imagelist_cache", new_callable=AsyncMock, return_value=token_map),
+            patch("services.eh_downloader.cache.get_proxied_image", new_callable=AsyncMock, return_value=None),
+            patch("services.eh_downloader.get_download_delay", new_callable=AsyncMock, return_value=0),
+        ):
+            result = await download_eh_gallery(
+                gid=12345,
+                token="abc123",
+                cookies={},
+                use_ex=False,
+                output_dir=tmp_path,
+                concurrency=concurrency,
+                **kwargs,
+            )
+        return result
+
+    # Skipped pages never reach the pause check, so that pair is left out.
+    @pytest.mark.parametrize(
+        ("check", "skip_all"),
+        [("cancel_check", False), ("cancel_check", True), ("pause_check", False)],
+    )
+    async def test_large_gallery_control_checks_never_exceed_page_concurrency(self, tmp_path, check, skip_all):
+        in_flight = peak = 0
+
+        async def _tracked_check() -> bool:
+            nonlocal in_flight, peak
+            in_flight += 1
+            peak = max(peak, in_flight)
+            await asyncio.sleep(0)
+            in_flight -= 1
+            return False
+
+        skip_pages = set(range(1, 61)) if skip_all else None
+        result = await self._run_large_gallery(tmp_path, skip_pages=skip_pages, **{check: _tracked_check})
+
+        assert result["status"] == "done"
+        assert result["downloaded"] == 60
+        assert peak <= 3
+
+    async def test_pause_after_start_blocks_pages_still_waiting_for_a_slot(self, tmp_path):
+        """A page that has not started yet must see a pause requested mid-run."""
+        paused = False
+        fetched_at_pause = None
+        pause_polls = 0
+        files = []
+
+        async def _on_file(path) -> None:
+            nonlocal paused
+            files.append(path)
+            if len(files) == 5:
+                paused = True
+
+        async def _pause_check() -> bool:
+            nonlocal paused, fetched_at_pause, pause_polls
+            if paused:
+                pause_polls += 1
+                if pause_polls == 12:
+                    fetched_at_pause = len(files)
+                    paused = False
+                    return False
+            return paused
+
+        real_sleep = asyncio.sleep
+        with patch("services.eh_downloader.asyncio.sleep", new=lambda _s: real_sleep(0)):
+            result = await self._run_large_gallery(tmp_path, on_file=_on_file, pause_check=_pause_check)
+
+        # 5 files triggered the pause; at most the other two slots finish theirs.
+        assert fetched_at_pause is not None, "no page checked for a pause after the run started"
+        assert fetched_at_pause <= 7
+        assert result["status"] == "done"
+        assert result["downloaded"] == 60
