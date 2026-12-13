@@ -58,6 +58,8 @@ def test_list_works_counts_folder_with_nested_markdown_only(tmp_path):
         ("第3章：起點\n\n正文", "第3章：起點"),
         ("---\nsummary: s\n---\n\n\n第十二章:終點 \n正文", "第十二章:終點"),
         ("第1章\n正文", "第1章"),
+        ("第一季：起點\n\n正文", "第一季：起點"),
+        ("**第一季：起點**\n\n正文", None),
         ("### 第一章：起點\n\n正文", None),
         ("**第一章：起點**\n\n正文", None),
         ("# 第一章\n正文", None),

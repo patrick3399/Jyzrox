@@ -7,7 +7,7 @@ note and never main text.
 
 Structure:
 
-    ### 第7章·標題                  ← a plot node (heading, any level 2-4)
+    ### 第7章·標題                  ← a plot node (heading, any level 2-4; or 第7季)
     **項目狀態：** …                ← preview text
     *   **第一幕：幕名**             ← a beat inside that node
         *   **劇情節點：** …         ← detail, not a beat (has trailing text)
@@ -31,6 +31,8 @@ _HEADING = re.compile(r"^(#{2,4})\s+(.+?)\s*$")
 # trailing prose) is a detail line inside a beat, not a beat of its own.
 _BEAT = re.compile(r"^\s*[*+-]\s+\*\*(.+?)\*\*\s*$")
 _CHAPTER_NO = re.compile(r"第(\d+)章")
+# A season-sized chapter is one file too (`第01季` ↔ `01.md`).
+_SEASON_NO = re.compile(r"第(\d+)季")
 _MD_NOISE = re.compile(r"[*_`>]|^\s*[*+-]\s+")
 _PREVIEW_MAX = 160
 
@@ -68,7 +70,7 @@ def parse_outline(content: str) -> list[dict]:
         heading = _HEADING.match(raw)
         if heading:
             title = _clean(heading.group(2))
-            no = _CHAPTER_NO.search(title)
+            no = _CHAPTER_NO.search(title) or _SEASON_NO.search(title)
             nodes.append(
                 {
                     "order": len(nodes),

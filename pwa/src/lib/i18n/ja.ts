@@ -2337,10 +2337,12 @@ const ja: Record<string, string> = {
   'novels.lint.halfwidth_paren_marker': '終了マーカーが半角括弧です',
   'novels.lint.mixed_paren': '括弧の全角・半角が不一致です',
   'novels.lint.inner_view_inside_blockquote': '裏側視角の見出しは引用の外へ',
-  'novels.lint.missing_chapter_end_marker': '（第N章 完）の終了マーカーがありません',
+  'novels.lint.missing_chapter_end_marker':
+    '（第N章 完）または（第N季 完）の終了マーカーがありません',
   'novels.chapterNameNumeric': '本文は章番号で命名してください（例：01、01-2）',
   'novels.lint.chapter_title_bold': '章タイトルを太字にしないでください',
-  'novels.lint.chapter_title_missing': '1 行目は章タイトル（第N章：タイトル）にしてください',
+  'novels.lint.chapter_title_missing':
+    '1 行目は章タイトル（第N章：タイトル、または第N季：タイトル）にしてください',
   'novels.lint.act_title_bracket_bold': '幕タイトルは **【…】** ではなく ### で',
   'novels.lint.bom': 'ファイル先頭に BOM があります',
   'novels.outline': 'プロット概要',

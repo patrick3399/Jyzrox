@@ -14,7 +14,8 @@ from __future__ import annotations
 import re
 
 _ACT_NAME = r"(?:第[一二三四五六七八九十百]+幕|序幕|終幕)"
-_CHAPTER_NO = r"第[\d一二三四五六七八九十百]+章"
+# A season (季) is a large chapter: same title, act and end-marker shapes.
+_CHAPTER_NO = r"第[\d一二三四五六七八九十百]+[章季]"
 
 # Line-level checks: (rule id, compiled pattern, match-not-search). The chapter
 # title is checked separately: only the first prose line is the title, and a
@@ -33,7 +34,7 @@ _LINE_RULES: list[tuple[str, re.Pattern[str], bool]] = [
     # 對話冒號在粗體外：**角色名**：「
     ("dialogue_colon_outside_bold", re.compile(r"\*\*[^*【]+\*\*\s*[：:]「"), False),
     # 結尾標記用半形括號
-    ("halfwidth_paren_marker", re.compile(r"\(第[一二三四五六七八九十百\d]+(?:章|幕|部)"), False),
+    ("halfwidth_paren_marker", re.compile(r"\(第[一二三四五六七八九十百\d]+(?:章|季|幕|部)"), False),
 ]
 
 _META_FIELDS = ("地點", "時間", "人物", "主要人物", "狀態")
@@ -42,7 +43,7 @@ _META_COLON_OUTSIDE = [re.compile(rf"\*\*{f}\*\*\s*[：:]") for f in _META_FIELD
 # The 裏側視角 heading must sit outside the blockquote it introduces.
 _INNER_VIEW = re.compile(r"^>\s*\*\*【裏側視角")
 _CHAPTER_END = re.compile(r"（.{1,20}完）\s*$")
-# A chapter's first line: `第N章` alone or `第N章：標題` — plain, or decorated
+# A chapter's first line: `第N章` alone or `第N章：標題` (or 季) — plain, or decorated
 # with a heading marker or bold (both fixable).
 _CHAPTER_TITLE = re.compile(rf"^{_CHAPTER_NO}(?:[：:].*)?$")
 _HASH_TITLE = re.compile(rf"^#{{1,6}}\s+({_CHAPTER_NO}(?:[：:].*?)?)\s*$")
@@ -261,7 +262,7 @@ def _fix_prose(body: str) -> tuple[str, list[str]]:
     text = sub("mixed_paren", r"（([^）\n]+?)\)", r"（\1）", text, flags=0)
     text = sub(
         "halfwidth_paren_marker",
-        r"\(第([一二三四五六七八九十百\d]+(?:章|幕|部)[^)]*?)\)",
+        r"\(第([一二三四五六七八九十百\d]+(?:章|季|幕|部)[^)]*?)\)",
         r"（第\1）",
         text,
         flags=0,
