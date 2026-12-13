@@ -674,6 +674,19 @@ async def test_notes_carry_the_derived_aliases(viewer_client, seed_index):
     assert note["aliases"] == ["張三", "小三"]
 
 
+async def test_notes_are_listed_in_path_order_not_insertion_order(viewer_client, indexed_repo, db_session):
+    """A plain file listing: the reader gives a shared name to the first file,
+    so an unordered SELECT would make that link depend on row order."""
+    from db.models import NovelNote
+
+    for stem in ("設定-甲v2", "設定-甲v1"):
+        db_session.add(NovelNote(file_path=f"作品A/Setting/{stem}.md", title=stem, aliases=["甲"], frontmatter={}))
+        await db_session.flush()
+    await db_session.commit()
+    r = await viewer_client.get("/api/novels/notes")
+    assert [n["path"] for n in r.json()["notes"]] == ["作品A/Setting/設定-甲v1.md", "作品A/Setting/設定-甲v2.md"]
+
+
 async def test_appearances_ordered_by_chapter(viewer_client, seed_index):
     r = await viewer_client.get("/api/novels/notes/appearances", params={"path": "作品A/Setting/設定-張三.md"})
     assert r.status_code == 200

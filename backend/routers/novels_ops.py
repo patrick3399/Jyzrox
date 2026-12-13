@@ -218,7 +218,8 @@ async def list_notes_ep(
     async with async_session() as s:
         rows = (await s.execute(select(NovelNote))).scalars().all()
     out = []
-    for n in rows:
+    # Path order in Python, so it does not depend on the database collation.
+    for n in sorted(rows, key=lambda n: n.file_path):
         fm = n.frontmatter or {}
         if type and n.note_type != type:
             continue

@@ -15,6 +15,10 @@ import { PageHeader } from '@/components/layout/PageHeader'
 
 const TYPES = ['character', 'location', 'event', 'item', 'concept'] as const
 
+function noteFileName(path: string): string {
+  return (path.split('/').pop() ?? path).replace(/\.md$/, '')
+}
+
 export default function NovelNotesPage() {
   useLocale()
   const [type, setType] = useState('')
@@ -62,7 +66,14 @@ export default function NovelNotesPage() {
                   href={novelNoteHref(n.path)}
                   className="flex items-center justify-between rounded-lg border border-vault-border bg-vault-card px-4 py-3 transition-colors hover:border-vault-accent"
                 >
-                  <span className="truncate font-medium text-vault-text">{n.title}</span>
+                  <span className="min-w-0">
+                    <span className="block truncate font-medium text-vault-text">
+                      {noteFileName(n.path)}
+                    </span>
+                    <span className="block truncate text-xs text-vault-text-muted">
+                      {n.path.split('/')[0]} · {n.title}
+                    </span>
+                  </span>
                   {n.note_type && (
                     <span className="ml-2 shrink-0 text-xs text-vault-text-muted">
                       {t(`novels.noteType.${n.note_type}`)}

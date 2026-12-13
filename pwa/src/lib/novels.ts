@@ -21,8 +21,9 @@ export function novelNoteHref(path: string): string {
 }
 
 /** name → note path for one work's entity notes. Names come from the
- * server-derived `aliases` (canonical `設定-` name + `aliases:` frontmatter);
- * titles are not names. First note wins a shared name. */
+ * server-derived `aliases` (`設定-` filename + `aliases:` frontmatter); titles
+ * are not names. Notes arrive in path order and the first file wins a shared
+ * name, so a name carried by both `…v1` and `…v2` opens `…v1`. */
 export function buildEntityIndex(notes: NovelNoteSummary[], work: string): Map<string, string> {
   const map = new Map<string, string>()
   for (const n of notes) {

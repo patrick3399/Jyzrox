@@ -41,9 +41,10 @@ describe('NovelNotesPage', () => {
     h.keys.length = 0
   })
 
-  it('renders notes from the API', () => {
+  it('lists each note by its file name, with the work and heading below', () => {
     render(<NovelNotesPage />)
-    expect(screen.getByText('張三')).toBeTruthy()
+    expect(screen.getByText('角色-張三')).toBeTruthy()
+    expect(screen.getByText('作品A · 張三')).toBeTruthy()
   })
 
   it('selecting the event type requests the story_order sort (plot timeline)', () => {
