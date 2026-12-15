@@ -44,6 +44,11 @@ vi.mock('@/lib/api', () => ({
 
 import { Reader } from '@/components/novels/Reader'
 
+// Font / theme controls live in the reader-settings popover (novel UX P2): open it first.
+function openSettings() {
+  fireEvent.click(screen.getByRole('button', { name: 'novels.readerSettings' }))
+}
+
 describe('Reader', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -63,6 +68,7 @@ describe('Reader', () => {
 
   it('changing font size updates the rendered size and persists', () => {
     render(<Reader path="作品A/第01章.md" />)
+    openSettings()
     const before = screen.getByTestId('reader-font-size').textContent
     fireEvent.click(screen.getByRole('button', { name: 'novels.fontSize +' }))
     const after = screen.getByTestId('reader-font-size').textContent
@@ -72,6 +78,7 @@ describe('Reader', () => {
 
   it('switching theme updates the reader data-theme attribute', () => {
     render(<Reader path="作品A/第01章.md" />)
+    openSettings()
     fireEvent.click(screen.getByRole('button', { name: 'novels.themeLight' }))
     expect(screen.getByTestId('reader-content').getAttribute('data-theme')).toBe('light')
   })

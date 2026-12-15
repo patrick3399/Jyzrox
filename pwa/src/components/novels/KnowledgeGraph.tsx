@@ -4,8 +4,7 @@ import dynamic from 'next/dynamic'
 import { useMemo } from 'react'
 import { useRouter } from 'next/navigation'
 import type { NovelGraph } from '@/lib/api'
-import { buildGraph } from '@/lib/novels/graphModel'
-import { novelNoteHref } from '@/lib/novels'
+import { buildGraph, graphNodeHref } from '@/lib/novels/graphModel'
 
 // Canvas/WebGL renderer — browser only; never SSR.
 const ForceGraph2D = dynamic(() => import('react-force-graph-2d'), { ssr: false })
@@ -18,7 +17,7 @@ const CHAPTER_COLOR = '#9aa0aa'
 type GNode = { id?: string | number; type?: string; label?: string; [k: string]: unknown }
 
 /** Interactive force-directed view of notes (worldview entities) and the chapters
- *  they appear in. Clicking an entity node opens its card. */
+ *  they appear in. Clicking a node opens the note card or the chapter. */
 export function KnowledgeGraph({ data }: { data: NovelGraph }) {
   const router = useRouter()
   const graph = useMemo(() => buildGraph(data), [data])
@@ -33,7 +32,10 @@ export function KnowledgeGraph({ data }: { data: NovelGraph }) {
       linkWidth={0.6}
       cooldownTicks={100}
       onNodeClick={(n: GNode) => {
-        if (n.type === 'note' && n.id != null) router.push(novelNoteHref(String(n.id)))
+        if (n.id == null) return
+        if (n.type === 'note' || n.type === 'chapter') {
+          router.push(graphNodeHref({ id: String(n.id), type: n.type }))
+        }
       }}
     />
   )

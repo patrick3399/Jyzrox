@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import useSWR, { mutate } from 'swr'
 import { toast } from 'sonner'
+import Link from 'next/link'
 import { Code, Eye } from 'lucide-react'
 import { api, type NovelFile } from '@/lib/api'
 import {
@@ -17,6 +18,7 @@ import { MarkdownView, type BlockRange } from './MarkdownView'
 import {
   ReaderSettings,
   DEFAULT_READER_PREFS,
+  READER_WIDTH_CSS,
   type ReaderPrefs,
   type ReaderTheme,
 } from './ReaderSettings'
@@ -101,12 +103,18 @@ function scrollToAct(index: number): boolean {
   return !!el
 }
 
-async function saveProgress(path: string, acts: NovelFile['acts']) {
+/** Index of the last act heading above the reading line (0 before any has passed). */
+function currentActIndex(acts: NovelFile['acts']): number {
   let current = 0
   for (const act of acts) {
     const el = document.getElementById(`act-${act.index}`)
     if (el && el.getBoundingClientRect().top < READ_LINE_PX) current = act.index
   }
+  return current
+}
+
+async function saveProgress(path: string, acts: NovelFile['acts']) {
+  const current = currentActIndex(acts)
   const position = formatProgressPosition({ line: readingBlock(), act: current, pct: readPct() })
   try {
     await api.novels.putProgress(path, position)
@@ -154,6 +162,8 @@ export function Reader({
   const [viewMode, setViewMode] = useState<'render' | 'raw'>(loadCachedViewMode)
   const [editingRange, setEditingRange] = useState<BlockRange | null>(null)
   const [saving, setSaving] = useState(false)
+  const [currentAct, setCurrentAct] = useState(0)
+  const actRafPending = useRef(false)
   const scrollTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   // Path whose restore step has finished; nothing is saved before that (a Next.js
   // scroll-to-top on chapter change would otherwise overwrite progress with act:0).
@@ -180,7 +190,7 @@ export function Reader({
       .then((res) => {
         if (!alive) return
         const p = res.preferences as Partial<ReaderPrefs>
-        if (p && (p.fontSize || p.theme)) {
+        if (p && (p.fontSize || p.theme || p.lineHeight || p.width)) {
           setPrefs((prev) => ({ ...prev, ...p }))
         }
       })
@@ -221,6 +231,7 @@ export function Reader({
     const finish = () => {
       if (!alive) return
       restoredRef.current = path
+      setCurrentAct(currentActIndex(acts))
       // A chapter shorter than the viewport never scrolls: mark it read right away.
       if (readPct() >= 100) void saveProgress(path, acts)
     }
@@ -251,6 +262,14 @@ export function Reader({
 
   const handleScroll = useCallback(() => {
     if (restoredRef.current !== path) return
+    // Highlight the current act in the TOC (rAF-throttled; not behind the save debounce).
+    if (!actRafPending.current) {
+      actRafPending.current = true
+      window.requestAnimationFrame(() => {
+        actRafPending.current = false
+        setCurrentAct(currentActIndex(data?.acts ?? []))
+      })
+    }
     if (scrollTimer.current) clearTimeout(scrollTimer.current)
     scrollTimer.current = setTimeout(() => {
       void saveProgress(path, data?.acts ?? [])
@@ -307,33 +326,59 @@ export function Reader({
   // Read-only reference files (.txt) render as preformatted text, never markdown.
   const readOnly = data.editable === false
 
+  const tocList = (
+    <ul className="flex flex-col gap-1">
+      {data.acts.map((act) => {
+        const current = act.index === currentAct
+        return (
+          <li key={act.index}>
+            <a
+              href={`#act-${act.index}`}
+              aria-current={current ? 'location' : undefined}
+              onClick={(e) => {
+                const details = e.currentTarget.closest('details')
+                if (details) details.open = false
+              }}
+              className={`block truncate text-sm hover:text-vault-accent ${
+                current ? 'font-medium text-vault-accent' : 'text-vault-text-muted'
+              }`}
+            >
+              {act.title}
+            </a>
+          </li>
+        )
+      })}
+    </ul>
+  )
+
   return (
     <div className="flex flex-col gap-4 lg:flex-row">
-      {/* Act TOC */}
+      {/* Act TOC: collapsible above the article on mobile, sticky sidebar on desktop */}
       {data.acts.length > 0 && (
-        <nav
-          aria-label={t('novels.tableOfContents')}
-          className="order-2 shrink-0 lg:order-1 lg:w-48"
-        >
-          <p className="mb-2 text-xs font-semibold text-vault-text-muted">
-            {t('novels.tableOfContents')}
-          </p>
-          <ul className="flex flex-col gap-1">
-            {data.acts.map((act) => (
-              <li key={act.index}>
-                <a
-                  href={`#act-${act.index}`}
-                  className="block truncate text-sm text-vault-text-muted hover:text-vault-accent"
-                >
-                  {act.title}
-                </a>
-              </li>
-            ))}
-          </ul>
-        </nav>
+        <>
+          <details
+            data-testid="reader-toc-mobile"
+            className="rounded-lg border border-vault-border bg-vault-card px-3 py-2 lg:hidden"
+          >
+            <summary className="cursor-pointer text-sm font-semibold text-vault-text-muted">
+              {t('novels.tableOfContents')} ({data.acts.length})
+            </summary>
+            <div className="mt-2 max-h-64 overflow-y-auto">{tocList}</div>
+          </details>
+          <nav
+            aria-label={t('novels.tableOfContents')}
+            data-testid="reader-toc"
+            className="hidden shrink-0 lg:sticky lg:top-[calc(var(--sat)+4.5rem)] lg:block lg:max-h-[calc(100dvh-6rem)] lg:w-48 lg:self-start lg:overflow-y-auto"
+          >
+            <p className="mb-2 text-xs font-semibold text-vault-text-muted">
+              {t('novels.tableOfContents')}
+            </p>
+            {tocList}
+          </nav>
+        </>
       )}
 
-      <div className="order-1 min-w-0 flex-1 lg:order-2">
+      <div className="min-w-0 flex-1">
         <div className="mb-4 flex items-center justify-between gap-2">
           <ReaderSettings prefs={prefs} onChange={persistPrefs} />
           {!readOnly && (
@@ -352,11 +397,13 @@ export function Reader({
         <article
           data-theme={prefs.theme}
           data-testid="reader-content"
-          className="rounded-lg px-5 py-6"
+          className="-mx-4 rounded-none px-5 py-6 sm:mx-auto sm:rounded-lg"
           style={{
             background: themeStyle.background,
             color: themeStyle.color,
             fontSize: `${prefs.fontSize}px`,
+            lineHeight: prefs.lineHeight,
+            maxWidth: READER_WIDTH_CSS[prefs.width],
           }}
         >
           {readOnly || viewMode === 'raw' ? (
@@ -387,14 +434,24 @@ export function Reader({
               {t('novels.backlinks')}
             </p>
             <div className="flex flex-wrap gap-2">
-              {data.backlinks.map((name) => (
-                <span
-                  key={name}
-                  className="rounded border border-vault-border px-2 py-0.5 text-xs text-vault-text-muted"
-                >
-                  {name}
-                </span>
-              ))}
+              {data.backlinks.map((name) => {
+                const chip = 'rounded border border-vault-border px-2 py-0.5 text-xs'
+                const notePath = entityIndex.get(name)
+                return notePath ? (
+                  <Link
+                    key={name}
+                    href={novelNoteHref(notePath)}
+                    data-testid={`linked-note-${name}`}
+                    className={`${chip} text-vault-accent hover:border-vault-accent`}
+                  >
+                    {name}
+                  </Link>
+                ) : (
+                  <span key={name} className={`${chip} text-vault-text-muted`}>
+                    {name}
+                  </span>
+                )
+              })}
             </div>
           </div>
         )}

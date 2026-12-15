@@ -39,6 +39,7 @@ export default function NovelChapterPage() {
   const viewParam = search?.get('view')
   const view: 'read' | 'edit' | 'history' | 'format' =
     viewParam === 'edit' || viewParam === 'history' || viewParam === 'format' ? viewParam : 'read'
+  const editing = view === 'edit'
   const setView = (next: 'read' | 'edit' | 'history' | 'format') => {
     const params = new URLSearchParams(search?.toString() ?? '')
     if (next === 'read') params.delete('view')
@@ -145,8 +146,10 @@ export default function NovelChapterPage() {
         </div>
       </div>
 
-      {path && <div ref={navSentinelRef} data-testid="chapter-nav-sentinel" aria-hidden="true" />}
-      {path && (
+      {path && !editing && (
+        <div ref={navSentinelRef} data-testid="chapter-nav-sentinel" aria-hidden="true" />
+      )}
+      {path && !editing && (
         <nav
           ref={navRef}
           data-testid="chapter-nav-top"
@@ -239,33 +242,35 @@ export default function NovelChapterPage() {
         <Reader path={path} canEdit={canEdit && !readOnly} targetLine={targetLine} />
       )}
 
-      <div
-        data-testid="chapter-nav-bottom"
-        className="mt-6 mb-[var(--fab-stack-clearance)] flex items-center justify-between"
-      >
-        {prev ? (
-          <Link
-            href={chapterHref(prev.name, prev.path)}
-            className="inline-flex items-center gap-1 rounded-lg border border-vault-border px-3 py-2 text-sm text-vault-text hover:border-vault-accent"
-          >
-            <ChevronLeft className="size-4" />
-            {t('novels.prevChapter')}
-          </Link>
-        ) : (
-          <span />
-        )}
-        {next ? (
-          <Link
-            href={chapterHref(next.name, next.path)}
-            className="inline-flex items-center gap-1 rounded-lg border border-vault-border px-3 py-2 text-sm text-vault-text hover:border-vault-accent"
-          >
-            {t('novels.nextChapter')}
-            <ChevronRight className="size-4" />
-          </Link>
-        ) : (
-          <span />
-        )}
-      </div>
+      {!editing && (
+        <div
+          data-testid="chapter-nav-bottom"
+          className="mt-6 mb-[var(--fab-stack-clearance)] flex items-center justify-between"
+        >
+          {prev ? (
+            <Link
+              href={chapterHref(prev.name, prev.path)}
+              className="inline-flex items-center gap-1 rounded-lg border border-vault-border px-3 py-2 text-sm text-vault-text hover:border-vault-accent"
+            >
+              <ChevronLeft className="size-4" />
+              {t('novels.prevChapter')}
+            </Link>
+          ) : (
+            <span />
+          )}
+          {next ? (
+            <Link
+              href={chapterHref(next.name, next.path)}
+              className="inline-flex items-center gap-1 rounded-lg border border-vault-border px-3 py-2 text-sm text-vault-text hover:border-vault-accent"
+            >
+              {t('novels.nextChapter')}
+              <ChevronRight className="size-4" />
+            </Link>
+          ) : (
+            <span />
+          )}
+        </div>
+      )}
 
       {/* Always-reachable back that climbs to the work's chapter list (its
           structural parent), not the browser's previous page — a chapter opened

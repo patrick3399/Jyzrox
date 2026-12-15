@@ -4,6 +4,7 @@ import { createElement, useCallback, useMemo, type ComponentProps, type ReactNod
 import Link from 'next/link'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import type { PluggableList } from 'unified'
 import { Pencil } from 'lucide-react'
 import { remarkWikilink } from './remarkWikilink'
 import { remarkEntityLinks } from './remarkEntityLinks'
@@ -96,7 +97,10 @@ export function MarkdownView({
   // data-line-start/end and the edit ranges) is unchanged, so entity links are safe
   // in editable mode too.
   const remarkPlugins = useMemo(() => {
-    const base = [remarkGfm, remarkWikilink]
+    const known = new Set(entityNames ?? [])
+    const resolve = (name: string) =>
+      entityHrefFor && known.has(name) ? entityHrefFor(name) : undefined
+    const base: PluggableList = [remarkGfm, [remarkWikilink, resolve]]
     if (entityNames && entityNames.length > 0 && entityHrefFor) {
       base.push(remarkEntityLinks(entityNames, entityHrefFor))
     }
