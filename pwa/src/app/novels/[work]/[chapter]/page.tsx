@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo } from 'react'
+import { useMemo, useRef } from 'react'
 import Link from 'next/link'
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { mutate } from 'swr'
@@ -11,6 +11,7 @@ import { novelChapterHref } from '@/lib/novels'
 import { t } from '@/lib/i18n'
 import { useLocale } from '@/components/LocaleProvider'
 import { useProfile } from '@/hooks/useProfile'
+import { useScrollReveal } from '@/hooks/useScrollReveal'
 import { hasRole } from '@/lib/pageRegistry'
 import { BackButton } from '@/components/BackButton'
 import { Reader } from '@/components/novels/Reader'
@@ -62,6 +63,17 @@ export default function NovelChapterPage() {
     api.novels.readFile(p as string),
   )
   const readOnly = file?.editable === false
+
+  // The status bar is black-translucent (iOS standalone): once the bar sticks at
+  // top: var(--sat), the strip above it must be painted or the chapter text scrolls
+  // through behind the clock. `locked` keeps the bar from hiding on scroll-down.
+  const navSentinelRef = useRef<HTMLDivElement>(null)
+  const navRef = useRef<HTMLElement>(null)
+  const { stuck: navStuck } = useScrollReveal({
+    sentinelRef: navSentinelRef,
+    blockRef: navRef,
+    locked: true,
+  })
 
   const siblings = useMemo<{ name: string; path: string; title?: string | null }[]>(
     () => (cat ? (catData?.files ?? []) : (data?.chapters ?? [])),
@@ -133,13 +145,26 @@ export default function NovelChapterPage() {
         </div>
       </div>
 
+      {path && <div ref={navSentinelRef} data-testid="chapter-nav-sentinel" aria-hidden="true" />}
       {path && (
         <nav
+          ref={navRef}
           data-testid="chapter-nav-top"
+          data-stuck={navStuck || undefined}
           aria-label={t('novels.chapterNav')}
           style={{ top: 'var(--sat)' }}
-          className="sticky z-20 -mx-4 mb-4 flex items-center gap-2 bg-vault-bg px-4 py-2 lg:-mx-6 lg:px-6 xl:-mx-8 xl:px-8"
+          className={`sticky z-20 -mx-4 mb-4 flex items-center gap-2 bg-vault-bg px-4 py-2 lg:-mx-6 lg:px-6 xl:-mx-8 xl:px-8 ${
+            navStuck ? 'shadow-md shadow-black/30' : ''
+          }`}
         >
+          {/* Paints the status-bar strip above the stuck bar (same as Library's search block). */}
+          {navStuck && (
+            <div
+              aria-hidden="true"
+              data-testid="chapter-nav-status-cover"
+              className="absolute inset-x-0 bottom-full h-[var(--sat)] bg-vault-bg"
+            />
+          )}
           {prev ? (
             <Link
               href={chapterHref(prev.name, prev.path)}
