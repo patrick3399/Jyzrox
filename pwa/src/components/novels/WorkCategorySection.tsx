@@ -26,7 +26,27 @@ export function WorkCategorySection({
   category: WorkCategory
   count: number
 }) {
-  const [open, setOpen] = useState(false)
+  const storageKey = `novel-category-open:${work}:${category}`
+  // Read in the initializer so a warm SWR cache renders the open list on the very
+  // first render, before the page's scroll restore runs.
+  const [open, setOpen] = useState(() => {
+    if (typeof window === 'undefined') return false
+    try {
+      return sessionStorage.getItem(storageKey) === '1'
+    } catch {
+      return false
+    }
+  })
+  const toggle = () => {
+    const next = !open
+    setOpen(next)
+    try {
+      if (next) sessionStorage.setItem(storageKey, '1')
+      else sessionStorage.removeItem(storageKey)
+    } catch {
+      // storage unavailable — state still works for this visit
+    }
+  }
   // Lazy: only fetch once the section has been expanded.
   const { data } = useSWR(open ? ['novel-files', work, category] : null, ([, w, c]) =>
     api.novels.listWorkFiles(w, c),
@@ -37,7 +57,7 @@ export function WorkCategorySection({
     <section className="mt-4">
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={toggle}
         className="flex w-full items-center gap-2 rounded-lg border border-vault-border px-4 py-2 text-sm text-vault-text-muted hover:border-vault-accent hover:text-vault-text"
       >
         {open ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
@@ -49,7 +69,7 @@ export function WorkCategorySection({
           {files.map((f) => (
             <li key={f.path}>
               <Link
-                href={novelChapterHref(work, f.name, f.path)}
+                href={novelChapterHref(work, f.name, f.path, category)}
                 className="flex items-center justify-between rounded-lg border border-vault-border bg-vault-card px-4 py-2 text-sm transition-colors hover:border-vault-accent"
               >
                 <span className="truncate text-vault-text">{f.name}</span>

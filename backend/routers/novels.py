@@ -11,6 +11,7 @@ reverse.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
@@ -175,6 +176,31 @@ async def get_progress(path: str = Query(...), auth: dict = Depends(require_auth
             )
         ).first()
     return {"path": path, "position": row[0] if row else None}
+
+
+@router.get("/progress/list")
+async def list_progress(work: str | None = Query(None), auth: dict = Depends(require_auth)):
+    async with async_session() as s:
+        rows = (
+            await s.execute(
+                text(
+                    "SELECT file_path, position, updated_at FROM novel_read_progress "
+                    "WHERE user_id=:u ORDER BY updated_at DESC"
+                ),
+                {"u": auth["user_id"]},
+            )
+        ).all()
+    prefix = work + "/" if work else None
+    items = [
+        {
+            "path": r[0],
+            "position": r[1],
+            "updated_at": r[2].isoformat() if isinstance(r[2], datetime) else str(r[2]),
+        }
+        for r in rows
+        if prefix is None or r[0].startswith(prefix)
+    ]
+    return {"items": items}
 
 
 @router.put("/progress")

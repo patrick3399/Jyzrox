@@ -9,8 +9,11 @@ vi.mock('@/components/LocaleProvider', () => ({ useLocale: () => 'en' }))
 vi.mock('@/components/LoadingSpinner', () => ({
   LoadingSpinner: () => <span data-testid="spin" />,
 }))
+const nav = vi.hoisted(() => ({ search: '', replace: vi.fn() }))
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push: vi.fn(), replace: nav.replace }),
+  usePathname: () => '/novels/notes',
+  useSearchParams: () => new URLSearchParams(nav.search),
 }))
 
 const h = vi.hoisted(() => ({
@@ -39,6 +42,8 @@ import NovelNotesPage from '@/app/novels/notes/page'
 describe('NovelNotesPage', () => {
   beforeEach(() => {
     h.keys.length = 0
+    nav.search = ''
+    nav.replace.mockClear()
   })
 
   it('lists each note by its file name, with the work and heading below', () => {
@@ -47,11 +52,17 @@ describe('NovelNotesPage', () => {
     expect(screen.getByText('作品A · 張三')).toBeTruthy()
   })
 
-  it('selecting the event type requests the story_order sort (plot timeline)', () => {
+  it('the event type in the URL requests the story_order sort (plot timeline)', () => {
+    nav.search = 'type=event'
     render(<NovelNotesPage />)
-    fireEvent.change(screen.getByLabelText('novels.filterByType'), { target: { value: 'event' } })
     const last = h.keys[h.keys.length - 1] as unknown[]
     expect(last).toContain('event')
     expect(last).toContain('story_order')
+  })
+
+  it('selecting the event type writes it to the URL', () => {
+    render(<NovelNotesPage />)
+    fireEvent.change(screen.getByLabelText('novels.filterByType'), { target: { value: 'event' } })
+    expect(nav.replace).toHaveBeenCalledWith('/novels/notes?type=event')
   })
 })

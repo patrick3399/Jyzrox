@@ -73,6 +73,20 @@ export function Editor({
     }
   }, [path])
 
+  const moveDraft = useCallback(
+    (toSha: string, keep: boolean) => {
+      try {
+        const from = draftKey(path, baseShaRef.current)
+        const draft = window.localStorage.getItem(from)
+        window.localStorage.removeItem(from)
+        if (keep && draft !== null) window.localStorage.setItem(draftKey(path, toSha), draft)
+      } catch {
+        // ignore
+      }
+    },
+    [path],
+  )
+
   const handleSave = useCallback(async () => {
     setSaving(true)
     setConflict(null)
@@ -98,6 +112,24 @@ export function Editor({
       setSaving(false)
     }
   }, [path, content, message, clearDraft, onSaved])
+
+  // Keep my text: rebase it onto the server's sha and save again.
+  const overwrite = () => {
+    if (!conflict) return
+    moveDraft(conflict.current_sha, true)
+    baseShaRef.current = conflict.current_sha
+    void handleSave()
+  }
+
+  // Take the server's text and drop my edits.
+  const loadLatest = () => {
+    if (!conflict) return
+    if (draftTimer.current) clearTimeout(draftTimer.current)
+    moveDraft(conflict.current_sha, false)
+    setContent(conflict.current)
+    baseShaRef.current = conflict.current_sha
+    setConflict(null)
+  }
 
   useEffect(() => {
     return () => {
@@ -149,6 +181,14 @@ export function Editor({
           <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded bg-black/20 p-2 text-xs text-vault-text">
             {conflict.current}
           </pre>
+          <div className="mt-3 flex flex-wrap justify-end gap-2">
+            <Button variant="secondary" size="sm" disabled={saving} onClick={loadLatest}>
+              {t('novels.conflictLoadLatest')}
+            </Button>
+            <Button variant="primary" size="sm" disabled={saving} onClick={overwrite}>
+              {t('novels.conflictOverwrite')}
+            </Button>
+          </div>
         </div>
       )}
 

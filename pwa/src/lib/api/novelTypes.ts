@@ -138,3 +138,9 @@ export type NovelRemoteSaveResult =
       message: string
       needsReclone?: { reason: string; unpushed: number; dirty: boolean }
     }
+
+export interface NovelProgressItem {
+  path: string
+  position: string
+  updated_at: string
+}

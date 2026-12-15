@@ -27,6 +27,7 @@ const { putProgress, putPrefs } = h
 
 vi.mock('swr', () => ({
   default: () => ({ data: h.mockFile, isLoading: false }),
+  mutate: vi.fn(),
 }))
 
 vi.mock('@/lib/api', () => ({
@@ -75,12 +76,19 @@ describe('Reader', () => {
     expect(screen.getByTestId('reader-content').getAttribute('data-theme')).toBe('light')
   })
 
-  it('scrolling reports progress after debounce', () => {
+  it('scrolling reports progress after debounce (once the restore step finished)', async () => {
     render(<Reader path="作品A/第01章.md" />)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50)
+    })
+    putProgress.mockClear()
     act(() => {
       window.dispatchEvent(new Event('scroll'))
       vi.advanceTimersByTime(1000)
     })
-    expect(putProgress).toHaveBeenCalledWith('作品A/第01章.md', expect.stringContaining('act:'))
+    expect(putProgress).toHaveBeenCalledWith(
+      '作品A/第01章.md',
+      expect.stringMatching(/^(line:\d+\|)?act:\d+\|pct:\d+$/),
+    )
   })
 })

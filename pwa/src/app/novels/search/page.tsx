@@ -1,24 +1,27 @@
 'use client'
 
-import { useState } from 'react'
+import { Suspense, useState } from 'react'
 import Link from 'next/link'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { ArrowLeft, Search } from 'lucide-react'
 import useSWR from 'swr'
 import { api } from '@/lib/api'
 import { novelChapterHref } from '@/lib/novels'
 import { t } from '@/lib/i18n'
 import { useLocale } from '@/components/LocaleProvider'
+import { useScrollRestore } from '@/hooks/useScrollRestore'
 import { LoadingSpinner } from '@/components/LoadingSpinner'
 import { BackButton } from '@/components/BackButton'
 import { CATEGORY_LABEL_KEYS, type WorkCategory } from '@/components/novels/WorkCategorySection'
 import { PageContainer } from '@/components/layout/PageContainer'
 import { Button } from '@/components/ui/button'
 
-function hitHref(path: string): string {
+function hitHref(path: string, category: string | undefined, line: number): string {
   const parts = path.split('/')
   const work = parts[0] ?? ''
   const chapter = (parts[parts.length - 1] ?? '').replace(/\.(md|txt)$/, '')
-  return novelChapterHref(work, chapter, path)
+  // hit.line is 0-based; the reader wants the 1-based source line.
+  return novelChapterHref(work, chapter, path, category, line + 1)
 }
 
 function isWorkCategoryKey(value: string): value is WorkCategory {
@@ -26,13 +29,26 @@ function isWorkCategoryKey(value: string): value is WorkCategory {
 }
 
 export default function NovelSearchPage() {
+  // useSearchParams needs a Suspense boundary for static prerender.
+  return (
+    <Suspense fallback={null}>
+      <NovelSearchContent />
+    </Suspense>
+  )
+}
+
+function NovelSearchContent() {
   useLocale()
-  const [input, setInput] = useState('')
-  const [query, setQuery] = useState('')
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  // The query lives in the URL so leaving and coming back restores it.
+  const query = searchParams?.get('q') ?? ''
+  const [input, setInput] = useState(query)
   const { data, isLoading } = useSWR(query ? ['novel-search', query] : null, ([, q]) =>
     api.novels.search(q as string),
   )
   const hits = data?.hits ?? []
+  useScrollRestore(`novel-scroll:search:${query}`, !!query && !!data, { persist: true })
 
   return (
     <PageContainer variant="secondary">
@@ -48,7 +64,8 @@ export default function NovelSearchPage() {
         className="mb-4 flex gap-2"
         onSubmit={(e) => {
           e.preventDefault()
-          setQuery(input.trim())
+          const q = input.trim()
+          router.replace(q ? `/novels/search?q=${encodeURIComponent(q)}` : '/novels/search')
         }}
       >
         <input
@@ -73,7 +90,7 @@ export default function NovelSearchPage() {
           {hits.map((hit, i) => (
             <li key={`${hit.path}-${hit.line}-${i}`}>
               <Link
-                href={hitHref(hit.path)}
+                href={hitHref(hit.path, hit.category, hit.line)}
                 className="block rounded-lg border border-vault-border bg-vault-card px-3 py-2 hover:border-vault-accent"
               >
                 <span className="flex items-center text-xs text-vault-text-muted">

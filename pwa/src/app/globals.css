@@ -110,11 +110,23 @@ body {
   /* Toasts (AppToaster) stack above the mobile BottomTabBar, which is
      calc(4rem + var(--sab)) tall and hidden from lg up. */
   --toast-offset-bottom: calc(4rem + var(--sab) + 0.75rem);
+  /* Space a page's last row must reserve so the floating button stack
+     (FloatingActions scroll-to-top, lifted by --fab-offset when a BackButton is
+     mounted) does not cover it. Mobile: stack top = 5rem + 3rem + offset = 8rem
+     + offset above the viewport bottom; shell bottom padding is 4rem (+ sab, which
+     both sides carry) + 1.5rem = 5.5rem; 8 - 5.5 + 0.5rem gap = 3rem + offset
+     (7.5rem with the BackButton's 4.5rem offset). */
+  --fab-stack-clearance: calc(3rem + var(--fab-offset, 0rem));
 }
 
 @media (min-width: 1024px) {
   :root {
     --toast-offset-bottom: 24px;
+    /* Desktop: the BackButton spans 5.5-9rem, scroll-to-top 1.5-4.5rem + offset, so
+       the stack top is 4.5rem + offset (offset 4.5rem with BackButton -> 9rem);
+       shell bottom padding is 1.5rem; 4.5 - 1.5 + 0.5rem gap = 3.5rem + offset
+       (8rem with the BackButton's offset). */
+    --fab-stack-clearance: calc(3.5rem + var(--fab-offset, 0rem));
   }
 }
 
@@ -395,6 +407,25 @@ html {
 .novel-markdown td {
   border: 1px solid var(--color-vault-border);
   padding: 0.4rem 0.75rem;
+}
+
+/* Land below the sticky chapter bar for scrollIntoView and TOC #act-N links. */
+.novel-markdown [data-line-start],
+.novel-markdown [id^='act-'] {
+  scroll-margin-top: calc(var(--sat) + 4.5rem);
+}
+
+/* Search-hit target: a translucent accent that fades out (works on every reader theme). */
+.novel-search-target {
+  animation: novel-search-target-fade 2s ease-out forwards;
+}
+@keyframes novel-search-target-fade {
+  from {
+    background-color: color-mix(in srgb, var(--color-vault-accent) 35%, transparent);
+  }
+  to {
+    background-color: transparent;
+  }
 }
 
 /* Inline block-edit affordance: a subtle edit hint on hover (desktop). */

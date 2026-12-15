@@ -1,14 +1,16 @@
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen, fireEvent, within } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 
 vi.mock('@/lib/i18n', () => ({ t: (key: string) => key }))
 vi.mock('@/components/LocaleProvider', () => ({ useLocale: () => 'en' }))
 vi.mock('@/components/LoadingSpinner', () => ({
   LoadingSpinner: () => <span data-testid="loading-spinner" />,
 }))
+// The query now lives in the URL (?q=), so the results render for the URL's q.
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
   usePathname: () => '/novels/search',
+  useSearchParams: () => new URLSearchParams('q=%E6%AD%A3%E6%96%87'),
 }))
 
 const h = vi.hoisted(() => ({
@@ -36,12 +38,8 @@ vi.mock('@/lib/api', () => ({ api: { novels: { search: vi.fn() } } }))
 import NovelSearchPage from '@/app/novels/search/page'
 
 describe('NovelSearchPage', () => {
-  it('renders search hits after submitting a query', () => {
+  it('renders search hits for the query in the URL', () => {
     render(<NovelSearchPage />)
-    fireEvent.change(screen.getByPlaceholderText('novels.searchPlaceholder'), {
-      target: { value: '正文' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'novels.search' }))
     expect(screen.getByText('正文一段')).toBeInTheDocument()
     const link = screen.getByRole('link', { name: /正文一段/ })
     expect(link.getAttribute('href')).toContain('/novels/')
@@ -51,10 +49,6 @@ describe('NovelSearchPage', () => {
   it('shows a category badge only for a scrap hit, not for a setting hit', () => {
     h.current = h.categoryHits
     render(<NovelSearchPage />)
-    fireEvent.change(screen.getByPlaceholderText('novels.searchPlaceholder'), {
-      target: { value: '設定' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'novels.search' }))
 
     const settingItem = screen.getByText('設定筆記內容').closest('li')
     const scrapItem = screen.getByText('廢案內容').closest('li')
@@ -65,5 +59,22 @@ describe('NovelSearchPage', () => {
       within(settingItem as HTMLElement).queryByText(/^novels\.category/),
     ).not.toBeInTheDocument()
     expect(within(scrapItem as HTMLElement).getByText('novels.categoryScrap')).toBeInTheDocument()
+  })
+})
+
+describe('NovelSearchPage hit links carry the exact line', () => {
+  it('a hit with 0-based line 4 links with &line=5 (hit.line + 1)', () => {
+    h.current = h.hits
+    render(<NovelSearchPage />)
+    const link = screen.getByRole('link', { name: /正文一段/ })
+    expect(link.getAttribute('href')).toContain('&line=5')
+  })
+
+  it('a hit on 0-based line 0 links with &line=1 and keeps &cat= before it', () => {
+    h.current = h.categoryHits
+    render(<NovelSearchPage />)
+    const link = screen.getByText('廢案內容').closest('a')
+    const href = link?.getAttribute('href') ?? ''
+    expect(href).toContain('&cat=scrap&line=1')
   })
 })

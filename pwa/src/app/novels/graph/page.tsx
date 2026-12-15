@@ -5,6 +5,7 @@ import useSWR from 'swr'
 import { api } from '@/lib/api'
 import { t } from '@/lib/i18n'
 import { useLocale } from '@/components/LocaleProvider'
+import { BackButton } from '@/components/BackButton'
 import { LoadingSpinner } from '@/components/LoadingSpinner'
 import { EmptyState } from '@/components/EmptyState'
 import { KnowledgeGraph } from '@/components/novels/KnowledgeGraph'
@@ -29,6 +30,7 @@ export default function NovelGraphPage() {
           <KnowledgeGraph data={data} />
         </div>
       )}
+      <BackButton fallback="/novels" toParent />
     </PageContainer>
   )
 }

@@ -5,7 +5,12 @@ import useSWR, { mutate } from 'swr'
 import { toast } from 'sonner'
 import { Code, Eye } from 'lucide-react'
 import { api, type NovelFile } from '@/lib/api'
-import { buildEntityIndex, novelNoteHref } from '@/lib/novels'
+import {
+  buildEntityIndex,
+  formatProgressPosition,
+  novelNoteHref,
+  parseProgressPosition,
+} from '@/lib/novels'
 import { t } from '@/lib/i18n'
 import { LoadingSpinner } from '@/components/LoadingSpinner'
 import { MarkdownView, type BlockRange } from './MarkdownView'
@@ -46,7 +51,83 @@ function loadCachedViewMode(): 'render' | 'raw' {
   }
 }
 
-export function Reader({ path, canEdit = false }: { path: string; canEdit?: boolean }) {
+// Reading line: blocks whose bottom is above it are "already read". Sits below the
+// sticky chapter bar.
+const READ_LINE_PX = 120
+const SEARCH_TARGET_MS = 2500
+
+const articleEl = () => document.querySelector<HTMLElement>('[data-testid="reader-content"]')
+
+function lineBlocks(): HTMLElement[] {
+  return Array.from(
+    document.querySelectorAll<HTMLElement>('[data-testid="reader-content"] [data-line-start]'),
+  )
+}
+
+/** 1-based source line of the first block still (partly) below the reading line. */
+function readingBlock(): number | undefined {
+  const blocks = lineBlocks()
+  const el =
+    blocks.find((b) => b.getBoundingClientRect().bottom > READ_LINE_PX) ?? blocks[blocks.length - 1]
+  const line = Number(el?.dataset.lineStart)
+  return line > 0 ? line : undefined
+}
+
+/** Integer 0-100 share of the article scrolled past the bottom of the viewport. */
+function readPct(): number {
+  const article = articleEl()
+  if (!article) return 0
+  const rect = article.getBoundingClientRect()
+  if (rect.bottom <= window.innerHeight || rect.height <= 0) return 100
+  const topAbs = rect.top + window.scrollY
+  const ratio = (window.scrollY + window.innerHeight - topAbs) / rect.height
+  return Math.round(Math.min(1, Math.max(0, ratio)) * 100)
+}
+
+/** Scroll to the last block starting at or before `line`; returns it (null in raw mode). */
+function scrollToLine(line: number): HTMLElement | null {
+  const blocks = lineBlocks()
+  let target: HTMLElement | null = blocks[0] ?? null
+  for (const b of blocks) {
+    if (Number(b.dataset.lineStart) <= line) target = b
+  }
+  target?.scrollIntoView({ block: 'start' })
+  return target
+}
+
+function scrollToAct(index: number): boolean {
+  const el = document.getElementById(`act-${index}`)
+  el?.scrollIntoView({ block: 'start' })
+  return !!el
+}
+
+async function saveProgress(path: string, acts: NovelFile['acts']) {
+  let current = 0
+  for (const act of acts) {
+    const el = document.getElementById(`act-${act.index}`)
+    if (el && el.getBoundingClientRect().top < READ_LINE_PX) current = act.index
+  }
+  const position = formatProgressPosition({ line: readingBlock(), act: current, pct: readPct() })
+  try {
+    await api.novels.putProgress(path, position)
+  } catch {
+    return
+  }
+  // Keep the work page / works list "read" state and continue links fresh.
+  mutate(['novel-progress', path.split('/')[0]])
+  mutate('novel-progress-all')
+}
+
+export function Reader({
+  path,
+  canEdit = false,
+  targetLine,
+}: {
+  path: string
+  canEdit?: boolean
+  /** 1-based source line to open at (search hit); wins over saved progress. */
+  targetLine?: number
+}) {
   const { data, isLoading } = useSWR<NovelFile>(path ? ['novel-file', path] : null, ([, p]) =>
     api.novels.readFile(p as string),
   )
@@ -74,6 +155,22 @@ export function Reader({ path, canEdit = false }: { path: string; canEdit?: bool
   const [editingRange, setEditingRange] = useState<BlockRange | null>(null)
   const [saving, setSaving] = useState(false)
   const scrollTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  // Path whose restore step has finished; nothing is saved before that (a Next.js
+  // scroll-to-top on chapter change would otherwise overwrite progress with act:0).
+  const restoredRef = useRef<string | null>(null)
+  const highlightRef = useRef<{ el: HTMLElement; timer: ReturnType<typeof setTimeout> } | null>(
+    null,
+  )
+
+  const clearHighlight = useCallback(() => {
+    const h = highlightRef.current
+    if (!h) return
+    clearTimeout(h.timer)
+    h.el.removeAttribute('data-search-target')
+    h.el.classList.remove('novel-search-target')
+    highlightRef.current = null
+  }, [])
+  useEffect(() => clearHighlight, [clearHighlight])
 
   // Load server prefs once (localStorage acts as the fast first paint).
   useEffect(() => {
@@ -116,38 +213,47 @@ export function Reader({ path, canEdit = false }: { path: string; canEdit?: bool
     setEditingRange(null)
   }, [])
 
-  // Restore saved progress once content is available.
+  // Restore position once content is available: ?line= target > saved line > saved act.
   useEffect(() => {
-    if (!data) return
+    if (!data || restoredRef.current === path) return
+    const acts = data.acts
     let alive = true
-    api.novels
-      .getProgress(path)
-      .then((res) => {
-        if (!alive || !res.position) return
-        const m = /act:(\d+)/.exec(res.position)
-        if (m) {
-          const el = document.getElementById(`act-${m[1]}`)
-          if (el) el.scrollIntoView({ block: 'start' })
-        }
-      })
-      .catch(() => {})
+    const finish = () => {
+      if (!alive) return
+      restoredRef.current = path
+      // A chapter shorter than the viewport never scrolls: mark it read right away.
+      if (readPct() >= 100) void saveProgress(path, acts)
+    }
+    if (targetLine) {
+      const el = scrollToLine(targetLine)
+      if (el) {
+        clearHighlight()
+        el.setAttribute('data-search-target', 'true')
+        el.classList.add('novel-search-target')
+        highlightRef.current = { el, timer: setTimeout(clearHighlight, SEARCH_TARGET_MS) }
+      }
+      finish()
+      return () => {
+        alive = false
+      }
+    }
+    api.novels.getProgress(path).then((res) => {
+      if (!alive) return
+      const pos = parseProgressPosition(res.position)
+      const landed = pos.line !== undefined && scrollToLine(pos.line) !== null
+      if (!landed && pos.act !== undefined) scrollToAct(pos.act)
+      finish()
+    }, finish)
     return () => {
       alive = false
     }
-  }, [data, path])
+  }, [data, path, targetLine, clearHighlight])
 
   const handleScroll = useCallback(() => {
+    if (restoredRef.current !== path) return
     if (scrollTimer.current) clearTimeout(scrollTimer.current)
     scrollTimer.current = setTimeout(() => {
-      // Find the last act heading scrolled past the top.
-      const acts = data?.acts ?? []
-      let current = 0
-      for (const act of acts) {
-        const el = document.getElementById(`act-${act.index}`)
-        if (el && el.getBoundingClientRect().top < 120) current = act.index
-      }
-      const offset = Math.round(window.scrollY)
-      api.novels.putProgress(path, `act:${current}|offset:${offset}`).catch(() => {})
+      void saveProgress(path, data?.acts ?? [])
     }, 1000)
   }, [data?.acts, path])
 
