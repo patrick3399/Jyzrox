@@ -769,15 +769,6 @@ function BrowsePage() {
     [actions, captureAnchor, router, tab],
   )
 
-  const searchUploader = useCallback(
-    (uploader: string) => {
-      const value = `uploader:${uploader.includes(' ') ? `"${uploader}"` : uploader}`
-      setInputValue(value)
-      commitSearch(value)
-    },
-    [commitSearch],
-  )
-
   const handleSaveSearch = useCallback(async () => {
     const name = saveSearchName.trim() || query || 'Search'
     try {
@@ -1994,7 +1985,6 @@ function BrowsePage() {
                     gallery={g}
                     status={browseStatuses[String(g.gid)]}
                     onClick={() => openItem(g)}
-                    onUploaderClick={() => searchUploader(g.uploader)}
                   />
                 </div>
               ))}
@@ -2034,7 +2024,6 @@ function BrowsePage() {
                   gallery={g}
                   status={browseStatuses[String(g.gid)]}
                   onClick={() => openItem(g)}
-                  onUploaderClick={() => searchUploader(g.uploader)}
                 />
               )}
               onLoadMore={state.hasMore && state.status !== 'error' ? loadMore : undefined}

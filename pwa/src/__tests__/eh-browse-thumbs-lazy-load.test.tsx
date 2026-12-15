@@ -41,7 +41,7 @@ const gallery = {
 
 describe('E-Hentai browse thumbnails', () => {
   it('marks the grid card thumbnail lazy so offscreen tiles issue no request', () => {
-    render(<GridCard gallery={gallery} onClick={vi.fn()} onUploaderClick={vi.fn()} />)
+    render(<GridCard gallery={gallery} onClick={vi.fn()} />)
 
     const img = screen.getByAltText('Test Gallery')
     expect(img.getAttribute('src')).toContain('/api/eh/thumb-proxy')
@@ -49,7 +49,7 @@ describe('E-Hentai browse thumbnails', () => {
   })
 
   it('marks the list card thumbnail lazy so offscreen tiles issue no request', () => {
-    render(<ListCard gallery={gallery} onClick={vi.fn()} onUploaderClick={vi.fn()} />)
+    render(<ListCard gallery={gallery} onClick={vi.fn()} />)
 
     const img = screen.getByAltText('Test Gallery')
     expect(img.getAttribute('src')).toContain('/api/eh/thumb-proxy')
