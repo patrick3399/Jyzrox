@@ -1,15 +1,15 @@
 'use client'
 
 import type { KeyboardEvent, MouseEvent } from 'react'
-import { Check, EyeOff, FileImage, Film, HardDrive, Link2 } from 'lucide-react'
+import { Check, EyeOff, FileImage, HardDrive, Link2 } from 'lucide-react'
 
 import { AppImage } from '@/components/AppImage'
+import { MediaBadge } from '@/components/MediaBadge'
 import { useLongPress } from '@/hooks/useLongPress'
 import type { ExplorerImageItem } from '@/lib/api/explorer'
 import { formatBytes, t } from '@/lib/i18n'
 
 import type { ContentView } from './shared'
-import { formatDuration } from './shared'
 
 export const imageKey = (image: ExplorerImageItem) => `image:${image.image_id}`
 export const isImageHidden = (image: ExplorerImageItem) => image.visibility === 'hidden'
@@ -63,28 +63,6 @@ function Badges({ image }: { image: ExplorerImageItem }) {
       )}
     </>
   )
-}
-
-function MediaBadge({ image }: { image: ExplorerImageItem }) {
-  if (image.media_type === 'video') {
-    return (
-      <span
-        data-testid="image-video-badge"
-        className="inline-flex items-center gap-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white"
-      >
-        <Film size={11} />
-        {image.duration != null ? formatDuration(image.duration) : t('explorer.mediaVideo')}
-      </span>
-    )
-  }
-  if (image.media_type === 'gif') {
-    return (
-      <span className="rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white">
-        {t('explorer.mediaGif')}
-      </span>
-    )
-  }
-  return null
 }
 
 /** One image of a Gallery in the Workbench grid or list. */
@@ -192,7 +170,7 @@ export function ImageTile({
               .join(' · ')}
           </span>
           <span className="mt-1 flex flex-wrap items-center gap-1">
-            <MediaBadge image={image} />
+            <MediaBadge mediaType={image.media_type} duration={image.duration} />
             <Badges image={image} />
           </span>
         </span>
@@ -209,7 +187,7 @@ export function ImageTile({
         {thumb}
         <div className="absolute left-2 top-2">{checkButton}</div>
         <div className="absolute right-2 top-2 flex flex-col items-end gap-1">
-          <MediaBadge image={image} />
+          <MediaBadge mediaType={image.media_type} duration={image.duration} />
         </div>
         <div className="absolute bottom-2 left-2 flex flex-wrap items-center gap-1">
           <Badges image={image} />
