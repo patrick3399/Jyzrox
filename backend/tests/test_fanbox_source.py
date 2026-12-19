@@ -409,3 +409,16 @@ async def test_fanbox_media_429_stops_the_post_and_returns_rate_limited_halt(mon
     monkeypatch.setattr("plugins.builtin.fanbox.source.get_typed_download_delay", AsyncMock(return_value=0))
     r = await FanboxSourcePlugin().download("https://www.fanbox.cc/@a/posts/42", tmp_path, options={})
     assert (r.status, r.halt) == ("failed", "rate_limited")
+
+
+def test_fanbox_display_name_is_plain_fanbox_in_plugin_meta_site_info_and_gdl_catalog():
+    """Every catalog entry for source_id "fanbox" shows "Fanbox", not "Pixiv Fanbox"."""
+    from plugins.builtin.gallery_dl import _sites
+
+    meta = FanboxSourcePlugin.meta
+    native = [s for s in meta.supported_sites if s.source_id == "fanbox"]
+    gdl = [s for s in _sites.all_sites() if s.source_id == "fanbox"]
+
+    assert meta.name == "Fanbox"
+    assert native and {s.name for s in native} == {"Fanbox"}
+    assert gdl and {s.name for s in gdl} == {"Fanbox"}
