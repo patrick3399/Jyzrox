@@ -17,6 +17,7 @@ import {
 import { type ExplorerNode } from '@/hooks/useExplorerUrlState'
 import type { ExplorerRoots } from '@/lib/api'
 import { t } from '@/lib/i18n'
+import { sourceDisplayName } from '@/lib/sourceStyle'
 
 import {
   CategoryNavItems,
@@ -84,7 +85,7 @@ export function FinderColumns({
                 navigate({
                   kind: 'source',
                   id: roots.virtual.sources[0].id,
-                  label: roots.virtual.sources[0].label,
+                  label: sourceDisplayName(roots.virtual.sources[0].id),
                 })
               else if (id === 'collections' && roots.virtual.collections.items[0])
                 navigate({
@@ -138,9 +139,11 @@ export function FinderColumns({
               key={item.id}
               active={node.id === item.id}
               icon={Archive}
-              label={item.label}
+              label={sourceDisplayName(item.id)}
               count={item.gallery_count}
-              onClick={() => navigate({ kind: 'source', id: item.id, label: item.label })}
+              onClick={() =>
+                navigate({ kind: 'source', id: item.id, label: sourceDisplayName(item.id) })
+              }
             />
           ))}
         {section === 'collections' &&

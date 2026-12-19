@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { t } from '@/lib/i18n'
+import { sourceDisplayName } from '@/lib/sourceStyle'
 import { api } from '@/lib/api'
 import type { EgressPersona, PersonaTestResult } from '@/lib/types'
 import { Button } from '@/components/ui/button'
@@ -179,7 +180,9 @@ export function PersonaCard({
           const selected = picked[source] ?? free[0]?.account ?? ''
           return (
             <div key={source} className="flex flex-wrap items-center gap-2 text-sm">
-              <span className="text-vault-text-secondary min-w-20">{source}</span>
+              <span className="text-vault-text-secondary min-w-20">
+                {sourceDisplayName(source)}
+              </span>
               {bound ? (
                 <>
                   <span className="text-vault-text">{bound.account}</span>

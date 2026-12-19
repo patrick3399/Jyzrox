@@ -5,6 +5,8 @@
  * Only colours live here: each badge keeps its own shape and size for its spot.
  */
 
+import { t } from '@/lib/i18n'
+
 // Full class strings listed explicitly so Tailwind detects them at build time.
 // Known sites get a fixed colour so two common sites never share one.
 const KNOWN_SOURCE_COLORS: Record<string, string> = {
@@ -63,6 +65,8 @@ export function sourceColorClass(source: string | null | undefined): string {
   )
 }
 
+// Brand names are not translated; this is the one place a site key gets its name.
+/* eslint-disable no-restricted-syntax -- the single site name table */
 const SOURCE_NAMES: Record<string, string> = {
   pixiv: 'Pixiv',
   twitter: 'Twitter',
@@ -73,9 +77,21 @@ const SOURCE_NAMES: Record<string, string> = {
   instagram: 'Instagram',
   facebook: 'Facebook',
   fanbox: 'Fanbox',
+  gallery_dl: 'gallery-dl',
 }
+/* eslint-enable no-restricted-syntax */
 
-/** Display name of a site key; unlisted keys are shown capitalised. */
+/**
+ * The one name every page shows for a site key.
+ *
+ * Local imports are translated. A key holding ':' or '#' (a capacity key such
+ * as `gallery_dl:twitter.com#persona`) is not a site and is returned as is.
+ * Unlisted keys are shown capitalised.
+ */
 export function sourceDisplayName(source: string): string {
+  if (source === 'local') return t('library.local')
+  if (source === 'local:link') return t('explorer.externalFolders')
+  if (source === 'local:copy') return t('explorer.jyzroxImport')
+  if (source.includes(':') || source.includes('#')) return source
   return SOURCE_NAMES[source] ?? source.charAt(0).toUpperCase() + source.slice(1)
 }

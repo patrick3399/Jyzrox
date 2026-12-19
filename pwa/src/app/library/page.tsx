@@ -70,13 +70,6 @@ const LAYOUT_SWITCH_WATCHDOG_MS = 2000
 // Gap between the sticky search block and the card a layout switch lands on.
 const LAYOUT_SWITCH_GAP_PX = 8
 
-/** Name of a source filter value: the import kind for local ones, else the name on the cards. */
-function sourceFilterLabel(value: string): string {
-  if (value === 'local:link') return t('explorer.externalFolders')
-  if (value === 'local:copy') return t('explorer.jyzroxImport')
-  return sourceDisplayName(value)
-}
-
 function loadViewMode(): 'grid' | 'list' {
   if (typeof window === 'undefined') return 'grid'
   try {
@@ -228,7 +221,7 @@ function LibraryContent() {
     () =>
       (facets?.sources ?? []).map((opt) => ({
         value: opt.value,
-        label: sourceFilterLabel(opt.value),
+        label: sourceDisplayName(opt.value),
         count: opt.count,
       })),
     [facets],
@@ -253,7 +246,7 @@ function LibraryContent() {
   const categorySelection = facetSelection(parsed, 'category')
 
   const filterChips = libraryFilterChips(parsed, {
-    sourceLabel: sourceFilterLabel,
+    sourceLabel: sourceDisplayName,
     collectionName: (id) => collectionsData?.collections.find((c) => c.id === id)?.name,
     sortLabel: (value) => SORT_OPTIONS.find((opt) => opt.value === value)?.label() ?? value,
   })

@@ -129,10 +129,11 @@ export default function CredentialsPage() {
             onSaved={refreshCredentials}
           />
 
-          {/* Generic cookie section (gallery-dl sites + others) */}
+          {/* Generic cookie section: every site that has no section of its own above */}
           <SiteCredentialSection
             credentials={credentials}
             credLoading={credLoading}
+            excludedSources={pluginSections.map((plugin) => plugin.source_id)}
             onCredentialsChange={setCredentials}
             onRefresh={refreshCredentials}
             accountsRefreshKey={accountsRefresh}

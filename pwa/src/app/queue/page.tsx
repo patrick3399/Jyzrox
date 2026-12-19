@@ -41,6 +41,7 @@ import {
 import { LoadingSpinner } from '@/components/LoadingSpinner'
 import { EmptyState } from '@/components/EmptyState'
 import { t } from '@/lib/i18n'
+import { sourceDisplayName } from '@/lib/sourceStyle'
 import { MediaPolicyFields } from '@/components/download/MediaPolicyFields'
 import { DEFAULT_MEDIA_POLICY, withMediaPolicy } from '@/lib/mediaPolicy'
 import { SUBSCRIPTION_ACTIVE_ANCHOR, isActiveJob } from '@/lib/downloadJobFilters'
@@ -333,7 +334,9 @@ function JobRow({
             <ModeBadge mode={job.mode} />
             <span>
               {t('queue.source')}:{' '}
-              <span className="text-vault-text-secondary">{job.source || t('common.auto')}</span>
+              <span className="text-vault-text-secondary">
+                {job.source ? sourceDisplayName(job.source) : t('common.auto')}
+              </span>
             </span>
             {job.persona && (
               <span
@@ -360,7 +363,7 @@ function JobRow({
           )}
           {isWaitingForSourceSlot && (
             <p className="mt-1 text-xs text-yellow-400">
-              {t('queue.waitingForSourceSlot', { source: semaphoreKey })}
+              {t('queue.waitingForSourceSlot', { source: sourceDisplayName(semaphoreKey) })}
               {typeof queuePosition === 'number' && queuePosition > 0 && (
                 <> · {t('queue.queuePosition', { position: queuePosition })}</>
               )}
@@ -538,7 +541,7 @@ function DownloadPreviewPanel({ preview }: { preview: DownloadPreview }) {
         <p className="text-xs text-vault-text-muted">{t('queue.previewNotAvailable')}</p>
         {preview.title && (
           <p className="text-xs text-vault-text-secondary mt-1">
-            {preview.source}: {preview.title}
+            {sourceDisplayName(preview.source)}: {preview.title}
           </p>
         )}
       </div>

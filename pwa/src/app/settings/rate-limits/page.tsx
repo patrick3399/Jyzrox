@@ -9,15 +9,10 @@ import { SaveStatus, type SaveStatusValue } from '@/components/settings/Settings
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { t } from '@/lib/i18n'
+import { sourceDisplayName } from '@/lib/sourceStyle'
 import { PageHeader } from '@/components/layout/PageHeader'
 import type { RateLimitSettings, SiteRateConfig } from '@/lib/types'
 import { Button } from '@/components/ui/button'
-
-const SITE_LABELS: Record<string, string> = {
-  ehentai: 'E-Hentai',
-  pixiv: 'Pixiv',
-  gallery_dl: 'gallery-dl',
-}
 
 function SiteRateRow({
   label,
@@ -296,7 +291,7 @@ export default function RateLimitsSettingsPage() {
         {/* Per-site config */}
         {orderedSites.map((site) => {
           const cfg = data.sites[site]
-          const label = SITE_LABELS[site] ?? site
+          const label = sourceDisplayName(site)
           const isGalleryDl = site === 'gallery_dl'
           const isPixiv = site === 'pixiv'
           return (

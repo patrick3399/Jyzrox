@@ -29,6 +29,7 @@ import {
 import { parseDatasetIds } from '@/lib/datasets'
 import { api } from '@/lib/api'
 import { t } from '@/lib/i18n'
+import { sourceDisplayName } from '@/lib/sourceStyle'
 import type { DatasetFilterConfig, DatasetFilterReport } from '@/lib/types'
 import { PageContainer } from '@/components/layout/PageContainer'
 import { Button } from '@/components/ui/button'
@@ -602,7 +603,7 @@ function DatasetDetailInner() {
                   {image.gallery_title}
                 </p>
                 <p className="truncate text-vault-text-secondary">
-                  #{image.page_num} · {image.source}
+                  #{image.page_num} · {sourceDisplayName(image.source)}
                 </p>
                 {image.exclusion_reason && (
                   <p className="truncate text-red-400">

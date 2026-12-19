@@ -62,4 +62,22 @@ describe('sourceDisplayName', () => {
       getSourceStyle({ source: 'danbooru', import_mode: null }).label,
     )
   })
+
+  it('names the local import variants through the translated labels, not the raw key', () => {
+    expect(sourceDisplayName('local')).toBe('library.local')
+    expect(sourceDisplayName('local:link')).toBe('explorer.externalFolders')
+    expect(sourceDisplayName('local:copy')).toBe('explorer.jyzroxImport')
+    expect(getSourceStyle({ source: 'local', import_mode: null }).label).toBe('library.local')
+  })
+
+  it('names the generic downloader gallery-dl instead of capitalising its key', () => {
+    expect(sourceDisplayName('gallery_dl')).toBe('gallery-dl')
+  })
+
+  it('returns a capacity key unchanged because it is not a site', () => {
+    expect(sourceDisplayName('gallery_dl:twitter.com#persona')).toBe(
+      'gallery_dl:twitter.com#persona',
+    )
+    expect(sourceDisplayName('twitter#persona-2')).toBe('twitter#persona-2')
+  })
 })

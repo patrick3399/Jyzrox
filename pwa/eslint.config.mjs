@@ -47,9 +47,25 @@ export default [
             "Bare router.back() does nothing on a one-entry history (share link, new tab, PWA relaunch). Use smartBack(router, fallback) from '@/lib/navBack'.",
         },
         {
-          selector: "VariableDeclarator[init.callee.name='useRouter'] > ObjectPattern > Property[key.name='back']",
+          selector:
+            "VariableDeclarator[init.callee.name='useRouter'] > ObjectPattern > Property[key.name='back']",
           message:
             "Don't pull back() out of useRouter(): a bare back does nothing on a one-entry history. Use smartBack(router, fallback) from '@/lib/navBack'.",
+        },
+        // A site is named in one place (sourceDisplayName in lib/sourceStyle.ts), so
+        // every page shows it the same way. These rules live in this block because
+        // a flat-config rule entry replaces, not merges, the same rule's options.
+        {
+          selector:
+            "JSXElement > JSXExpressionContainer > MemberExpression[property.name='source'], JSXElement > JSXExpressionContainer > ChainExpression > MemberExpression[property.name='source'], JSXElement > JSXExpressionContainer > LogicalExpression:matches([operator='||'], [operator='??']) > MemberExpression[property.name='source'], JSXElement > JSXExpressionContainer > LogicalExpression:matches([operator='||'], [operator='??']) > ChainExpression > MemberExpression[property.name='source']",
+          message:
+            "Don't print a raw source key: it shows 'fanbox' or 'Ehentai' where other pages show 'Fanbox' or 'E-Hentai'. Use sourceDisplayName(...) from '@/lib/sourceStyle'.",
+        },
+        {
+          selector:
+            "Property:matches([key.name=/^(ehentai|exhentai|pixiv|twitter|fanbox|weibo|instagram|facebook)$/], [key.value=/^(ehentai|exhentai|pixiv|twitter|fanbox|weibo|instagram|facebook)$/])[value.type='Literal'][value.value=/^[A-Z]/]",
+          message:
+            "Don't keep a second site name table: add the name to SOURCE_NAMES in lib/sourceStyle.ts and call sourceDisplayName(...).",
         },
       ],
     },

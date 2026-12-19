@@ -1275,9 +1275,6 @@ const zhCN: Record<string, string> = {
   'history.deleteFailed': '删除条目失败',
   'history.noHistory': '暂无浏览历史。',
   'history.noHistoryHint': '打开图库以记录您的历史。',
-  'history.source.ehentai': 'E-Hentai',
-  'history.source.local': '图库',
-  'history.source.twitter': 'Twitter',
 
   // ── Tag Autocomplete ──
   'tag.autocomplete.placeholder': '输入以搜索标签...',

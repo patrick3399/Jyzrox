@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { api } from '@/lib/api'
 import { galleryHref } from '@/lib/galleryRoutes'
 import { t } from '@/lib/i18n'
+import { sourceDisplayName } from '@/lib/sourceStyle'
 import { LoadingSpinner } from '@/components/LoadingSpinner'
 import { VirtualGrid } from '@/components/VirtualGrid'
 import { estimateHistoryRowHeight } from '@/lib/gridRowHeight'
@@ -28,13 +29,6 @@ function formatRelativeTime(iso: string): string {
   const days = Math.floor(hours / 24)
   if (days < 30) return t('history.daysAgo', { n: String(days) })
   return new Date(iso).toLocaleDateString()
-}
-
-function sourceLabel(source: string): string {
-  if (source === 'ehentai' || source === 'exhentai') return t('history.source.ehentai')
-  if (source === 'local') return t('history.source.local')
-  if (source === 'twitter') return t('history.source.twitter')
-  return source
 }
 
 function HistoryCard({
@@ -82,7 +76,7 @@ function HistoryCard({
           </p>
           <div className="flex items-center justify-between gap-1 mt-1.5">
             <span className="min-w-0 truncate text-[10px] text-vault-text-muted">
-              {sourceLabel(item.source)}
+              {sourceDisplayName(item.source)}
             </span>
             <span className="shrink-0 whitespace-nowrap text-[10px] text-vault-text-muted">
               {formatRelativeTime(item.viewed_at)}

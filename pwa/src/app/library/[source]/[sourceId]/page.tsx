@@ -1252,7 +1252,7 @@ function GalleryDetailPageInner() {
           <div className="col-span-2 md:col-span-1 md:col-start-2">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm md:grid md:grid-cols-3 md:items-start">
               {[
-                { labelKey: 'library.metaSource', value: gallery.source },
+                { labelKey: 'library.metaSource', value: sourceDisplayName(gallery.source) },
                 { labelKey: 'library.metaLanguage', value: gallery.language || 'N/A' },
                 {
                   labelKey: 'library.metaPages',

@@ -280,7 +280,7 @@ describe('ExplorerWorkbench', () => {
     render(<ExplorerPage />)
 
     expect(screen.getByText('explorer.workbench')).toBeDefined()
-    expect(screen.getAllByText('Local').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('library.local').length).toBeGreaterThan(0)
     expect(screen.getAllByText('300 B').length).toBeGreaterThan(0)
   })
 
@@ -597,7 +597,7 @@ describe('ExplorerWorkbench', () => {
   it('desktop single click selects and double click enters a folder', async () => {
     const { default: ExplorerPage } = await import('@/app/explorer/page')
     render(<ExplorerPage />)
-    const localCards = screen.getAllByText('Local')
+    const localCards = screen.getAllByText('library.local')
     const contentCardLabel = localCards[localCards.length - 1]
 
     fireEvent.click(contentCardLabel)
@@ -616,7 +616,7 @@ describe('ExplorerWorkbench', () => {
     const { default: ExplorerPage } = await import('@/app/explorer/page')
     render(<ExplorerPage />)
     await waitFor(() => expect(window.matchMedia).toHaveBeenCalled())
-    const localCards = screen.getAllByText('Local')
+    const localCards = screen.getAllByText('library.local')
 
     fireEvent.click(localCards[localCards.length - 1])
     await waitFor(() =>
@@ -1441,6 +1441,68 @@ describe('ExplorerWorkbench', () => {
         expect(saved).toHaveLength(30)
         expect(saved[0][0]).toBe('/explorer?offset=16')
       })
+    })
+  })
+
+  describe('source names', () => {
+    const fanboxRoots = {
+      ...roots,
+      virtual: {
+        ...roots.virtual,
+        sources: [
+          {
+            id: 'fanbox',
+            label: 'fanbox',
+            gallery_count: 1,
+            logical_bytes: 10,
+            unique_cas_bytes: 10,
+          },
+          {
+            id: 'local:link',
+            label: 'local:link',
+            gallery_count: 1,
+            logical_bytes: 10,
+            unique_cas_bytes: 10,
+          },
+        ],
+      },
+    }
+
+    beforeEach(() => {
+      swrResponses['explorer-roots'] = {
+        data: fanboxRoots,
+        error: undefined,
+        isLoading: false,
+        mutate,
+      }
+    })
+
+    it('names a source tile by its site, not the raw API label', async () => {
+      const { default: ExplorerPage } = await import('@/app/explorer/page')
+      render(<ExplorerPage />)
+
+      expect(screen.getAllByText('Fanbox').length).toBeGreaterThan(0)
+      expect(screen.getAllByText('explorer.externalFolders').length).toBeGreaterThan(0)
+      expect(screen.queryByText('fanbox')).toBeNull()
+      expect(screen.queryByText('local:link')).toBeNull()
+    })
+
+    it('names a source node opened from a URL without a label', async () => {
+      currentParams = 'kind=source&id=fanbox'
+      const { default: ExplorerPage } = await import('@/app/explorer/page')
+      render(<ExplorerPage />)
+
+      expect(screen.getAllByText('Fanbox').length).toBeGreaterThan(0)
+      expect(screen.queryByText('fanbox')).toBeNull()
+    })
+
+    it('names a source node opened from an old URL carrying the raw label', async () => {
+      currentParams = 'kind=source&id=fanbox&label=fanbox'
+      const { default: ExplorerPage } = await import('@/app/explorer/page')
+      render(<ExplorerPage />)
+
+      expect(screen.getAllByText('Fanbox').length).toBeGreaterThan(0)
+      expect(screen.queryByText('fanbox')).toBeNull()
     })
   })
 })

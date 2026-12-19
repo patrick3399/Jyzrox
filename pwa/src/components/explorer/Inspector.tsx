@@ -5,6 +5,7 @@ import { HardDrive } from 'lucide-react'
 import { api } from '@/lib/api'
 import type { ExplorerGalleryItem, ExplorerPhysicalEntry, ExplorerRoots } from '@/lib/api'
 import { formatBytes, t } from '@/lib/i18n'
+import { sourceDisplayName } from '@/lib/sourceStyle'
 import { galleryName } from './shared'
 
 export function Inspector({
@@ -64,7 +65,7 @@ export function Inspector({
         <dl className="mt-5 space-y-4 text-sm">
           <div>
             <dt className="text-xs uppercase text-vault-text-muted">{t('explorer.source')}</dt>
-            <dd className="mt-1 text-vault-text">{gallery.source}</dd>
+            <dd className="mt-1 text-vault-text">{sourceDisplayName(gallery.source)}</dd>
           </div>
           <div>
             <dt className="text-xs uppercase text-vault-text-muted">{t('explorer.logicalSize')}</dt>

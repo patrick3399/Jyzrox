@@ -1034,9 +1034,6 @@ const en: Record<string, string> = {
   'history.deleteFailed': 'Failed to delete item',
   'history.noHistory': 'No browse history yet.',
   'history.noHistoryHint': 'Open a gallery to record your history.',
-  'history.source.ehentai': 'E-Hentai',
-  'history.source.local': 'Library',
-  'history.source.twitter': 'Twitter',
 
   // ── Tag Autocomplete ──
   'tag.autocomplete.placeholder': 'Type to search tags...',

@@ -18,6 +18,7 @@ import {
 import { type ExplorerNode } from '@/hooks/useExplorerUrlState'
 import type { ExplorerRoots } from '@/lib/api'
 import { t } from '@/lib/i18n'
+import { sourceDisplayName } from '@/lib/sourceStyle'
 
 type WorkbenchNode = ExplorerNode
 
@@ -180,9 +181,11 @@ export function NavigationTree({
           key={source.id}
           active={node.kind === 'source' && node.id === source.id}
           icon={Archive}
-          label={source.label}
+          label={sourceDisplayName(source.id)}
           count={source.gallery_count}
-          onClick={() => navigate({ kind: 'source', id: source.id, label: source.label })}
+          onClick={() =>
+            navigate({ kind: 'source', id: source.id, label: sourceDisplayName(source.id) })
+          }
         />
       ))}
       <p className="mb-1 mt-4 px-2 text-[11px] font-semibold uppercase tracking-wider text-vault-text-muted">

@@ -39,6 +39,7 @@ import { api } from '@/lib/api'
 import type { ExplorerGalleryItem, ExplorerPhysicalEntry, ExplorerQuery } from '@/lib/api'
 import { readerHref } from '@/lib/galleryRoutes'
 import { t } from '@/lib/i18n'
+import { sourceDisplayName } from '@/lib/sourceStyle'
 import { ContextMenu, type ContextMenuEntry } from './ContextMenu'
 import { MergeDialog, MetadataDialog, Modal, OrganizeDialog } from './ExplorerDialogs'
 import { GalleryImagePane, type ImageInspectData } from './ImageGrid'
@@ -203,7 +204,7 @@ export function ExplorerWorkbench() {
       id: -Math.abs(source.id.split('').reduce((value, char) => value + char.charCodeAt(0), 0)),
       source: source.id,
       source_id: source.id,
-      title: source.label,
+      title: sourceDisplayName(source.id),
       title_jpn: null,
       category: null,
       language: null,
@@ -492,11 +493,10 @@ export function ExplorerWorkbench() {
     if (node.kind === 'physical' && node.path) {
       parent = { ...node, path: node.path.split('/').slice(0, -1).join('/') }
     } else if (node.kind === 'gallery' && node.source) {
-      const sourceLabel = roots?.virtual.sources.find((item) => item.id === node.source)?.label
-      parent = { kind: 'source', id: node.source, label: sourceLabel ?? node.source }
+      parent = { kind: 'source', id: node.source, label: sourceDisplayName(node.source) }
     }
     stepBack(parent, view)
-  }, [node, roots, stepBack, view])
+  }, [node, stepBack, view])
 
   const keyboardEnabled =
     !coarse && !metadataOpen && !mergeOpen && organizeOpen === null && !shortcutsOpen
@@ -667,7 +667,9 @@ export function ExplorerWorkbench() {
       ? t('explorer.library')
       : node.kind === 'category'
         ? categoryNodeLabel(node.id)
-        : node.label || node.id || t('explorer.library')
+        : node.kind === 'source' && node.id
+          ? sourceDisplayName(node.id)
+          : node.label || node.id || t('explorer.library')
   const finderCrumbs: Array<{ label: string; target: WorkbenchNode }> = [
     { label: t('explorer.library'), target: { kind: 'root' } },
   ]
@@ -782,7 +784,7 @@ export function ExplorerWorkbench() {
           <optgroup label={t('explorer.sources')}>
             {roots.virtual.sources.map((item) => (
               <option key={item.id} value={`source:${item.id}`}>
-                {item.label}
+                {sourceDisplayName(item.id)}
               </option>
             ))}
           </optgroup>

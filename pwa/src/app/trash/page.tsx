@@ -8,6 +8,7 @@ import { toast } from 'sonner'
 import useSWR, { useSWRConfig } from 'swr'
 import { api } from '@/lib/api'
 import { t } from '@/lib/i18n'
+import { sourceDisplayName } from '@/lib/sourceStyle'
 import { useLocale } from '@/components/LocaleProvider'
 import { LoadingSpinner } from '@/components/LoadingSpinner'
 import { EmptyState } from '@/components/EmptyState'
@@ -488,7 +489,7 @@ export default function TrashPage() {
                         </Badge>
                       )}
                       <span>{t('queue.previewPages', { count: String(g.pages || 0) })}</span>
-                      <span>{g.source}</span>
+                      <span>{sourceDisplayName(g.source)}</span>
                       {g.deleted_by && (
                         <span>{t('trash.deletedBy', { name: g.deleted_by.username })}</span>
                       )}
