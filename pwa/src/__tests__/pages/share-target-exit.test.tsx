@@ -30,7 +30,13 @@ vi.mock('@/lib/i18n', () => ({ t: (key: string) => key }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), info: vi.fn(), error: vi.fn() } }))
 
 vi.mock('@/lib/api', () => ({
-  api: { download: { quickDownload, enqueue: vi.fn() } },
+  api: {
+    download: {
+      quickDownload,
+      enqueue: vi.fn(),
+      checkUrl: vi.fn(async () => ({ supported: false })),
+    },
+  },
 }))
 
 let historyLength = 1
