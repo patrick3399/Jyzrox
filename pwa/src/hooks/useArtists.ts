@@ -70,6 +70,15 @@ export function useInfiniteArtists(
   }
 }
 
+/** Sites the library has artists from: the options of the artists page source filter. */
+export function useArtistSources() {
+  return useSWR(
+    'artists/sources',
+    (_: unknown, { signal }: SwrOpts = {}) => api.library.getArtistSources({ signal }),
+    { revalidateOnFocus: false },
+  )
+}
+
 export function useArtistSummary(artistId: string) {
   return useSWR(
     artistId ? ['artist-summary', artistId] : null,

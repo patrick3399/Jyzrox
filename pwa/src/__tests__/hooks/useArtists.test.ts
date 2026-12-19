@@ -4,6 +4,7 @@
  * Covers:
  *   useArtists        — passes key ['artists', JSON.stringify(params)] to useSWR
  *   useArtists        — fetcher calls api.library.getArtists with params
+ *   useArtistSources  — fetcher calls api.library.getArtistSources
  *   useArtistSummary  — passes null key when artistId is empty string
  *   useArtistSummary  — passes array key with artistId when non-empty
  *   useArtistImages   — passes null key when artistId is empty; array key otherwise
@@ -14,11 +15,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 // ── Hoisted mock helpers ──────────────────────────────────────────────
 
-const { mockGetArtists, mockGetArtistSummary, mockGetArtistImages } = vi.hoisted(() => ({
-  mockGetArtists: vi.fn(),
-  mockGetArtistSummary: vi.fn(),
-  mockGetArtistImages: vi.fn(),
-}))
+const { mockGetArtists, mockGetArtistSources, mockGetArtistSummary, mockGetArtistImages } =
+  vi.hoisted(() => ({
+    mockGetArtists: vi.fn(),
+    mockGetArtistSources: vi.fn(),
+    mockGetArtistSummary: vi.fn(),
+    mockGetArtistImages: vi.fn(),
+  }))
 
 // ── api mock ─────────────────────────────────────────────────────────
 
@@ -26,6 +29,7 @@ vi.mock('@/lib/api', () => ({
   api: {
     library: {
       getArtists: mockGetArtists,
+      getArtistSources: mockGetArtistSources,
       getArtistSummary: mockGetArtistSummary,
       getArtistImages: mockGetArtistImages,
     },
@@ -62,7 +66,7 @@ vi.mock('swr', () => ({
 
 // ── Import hooks after mocks ──────────────────────────────────────────
 
-import { useArtists, useArtistSummary, useArtistImages } from '@/hooks/useArtists'
+import { useArtists, useArtistSources, useArtistSummary, useArtistImages } from '@/hooks/useArtists'
 
 // ── Setup ─────────────────────────────────────────────────────────────
 
@@ -105,6 +109,15 @@ describe('useArtists', () => {
     await lastSwrCall().fetcher!()
     // fetcher forwards the SWR AbortSignal (undefined when invoked bare)
     expect(mockGetArtists).toHaveBeenCalledWith(params, { signal: undefined })
+  })
+})
+
+describe('useArtistSources', () => {
+  it('test_useArtistSources_fetcher_callsApiLibraryGetArtistSources', async () => {
+    useArtistSources()
+    expect(lastSwrCall().key).toBe('artists/sources')
+    await lastSwrCall().fetcher!('artists/sources')
+    expect(mockGetArtistSources).toHaveBeenCalledWith({ signal: undefined })
   })
 })
 

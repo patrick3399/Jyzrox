@@ -127,6 +127,21 @@ async def list_artists(
     return {"artists": result, "total": total}
 
 
+@router.get("/artists/sources")
+async def list_artist_sources(
+    auth: dict = Depends(require_auth),
+    db: AsyncSession = Depends(get_db),
+):
+    """List the sites the caller can see artists from, as accepted by ``list_artists``'s ``source``.
+
+    Read from the ``artist_id`` prefix rather than ``Gallery.source``, because the
+    prefix is what that filter matches. Not cached: the answer depends on the caller.
+    """
+    stmt = select(Gallery.artist_id).where(Gallery.artist_id.contains(":"), gallery_access_filter(auth)).distinct()
+    artist_ids = (await db.execute(stmt)).scalars()
+    return {"sources": sorted({artist_id.split(":", 1)[0] for artist_id in artist_ids} - {""})}
+
+
 @router.get("/artists/{artist_id:path}/summary")
 async def get_artist_summary(
     artist_id: str,
