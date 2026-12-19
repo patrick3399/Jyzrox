@@ -27,6 +27,7 @@ from services.explorer_filesystem import (
 from services.explorer_requests import (
     enqueue_folder_stats as _enqueue_folder_stats,
 )
+from services.library_helpers import account_title_agg, artist_display_name
 
 router = APIRouter()
 _member = require_role("member")
@@ -118,7 +119,12 @@ async def explorer_roots(
     ).scalar_one()
     artist_rows = (
         await db.execute(
-            select(Gallery.artist_id, func.count(Gallery.id).label("count"))
+            select(
+                Gallery.artist_id,
+                func.count(Gallery.id).label("count"),
+                func.max(Gallery.uploader).label("uploader"),
+                account_title_agg().label("account_title"),
+            )
             .where(accessible, Gallery.artist_id.is_not(None))
             .group_by(Gallery.artist_id)
             .order_by(desc(func.count(Gallery.id)), Gallery.artist_id)
@@ -234,7 +240,12 @@ async def explorer_roots(
             "artists": {
                 "count": artist_count,
                 "items": [
-                    {"id": row.artist_id, "name": row.artist_id, "gallery_count": row.count} for row in artist_rows
+                    {
+                        "id": row.artist_id,
+                        "name": artist_display_name(row.artist_id, row.uploader, row.account_title),
+                        "gallery_count": row.count,
+                    }
+                    for row in artist_rows
                 ],
             },
             "categories": {"uncategorized": uncategorized_count, "items": category_items},

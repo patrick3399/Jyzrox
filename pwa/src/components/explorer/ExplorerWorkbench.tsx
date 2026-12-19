@@ -669,7 +669,10 @@ export function ExplorerWorkbench() {
         ? categoryNodeLabel(node.id)
         : node.kind === 'source' && node.id
           ? sourceDisplayName(node.id)
-          : node.label || node.id || t('explorer.library')
+          : node.kind === 'artist' && node.id
+            ? (roots?.virtual.artists.items.find((item) => item.id === node.id)?.name ??
+              (node.label && node.label !== node.id ? node.label : node.id.replace(/^[^:]+:/, '')))
+            : node.label || node.id || t('explorer.library')
   const finderCrumbs: Array<{ label: string; target: WorkbenchNode }> = [
     { label: t('explorer.library'), target: { kind: 'root' } },
   ]
@@ -798,7 +801,7 @@ export function ExplorerWorkbench() {
           <optgroup label={t('explorer.artists')}>
             {roots.virtual.artists.items.map((item) => (
               <option key={item.id} value={`artist:${item.id}`}>
-                {item.name.replace(/^[^:]+:/, '')}
+                {item.name}
               </option>
             ))}
           </optgroup>

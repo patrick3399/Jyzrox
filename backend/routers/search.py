@@ -37,6 +37,7 @@ from services.gallery_sort import (
     parse_cursor_value,
     resolve_direction,
 )
+from services.library_helpers import account_gallery_title, artist_display_name
 
 router = APIRouter(tags=["search"])
 
@@ -83,19 +84,6 @@ def _tag_token(token: str) -> str:
     if not sep:
         return token
     return f"{namespace}:{_token_value(name, '')}"
-
-
-def _artist_display_name(artist_id: str | None, uploader: str | None) -> str:
-    clean_uploader = (uploader or "").strip()
-    if not artist_id:
-        return clean_uploader
-
-    source, _, raw_name = artist_id.partition(":")
-    if source == "ehentai" and raw_name:
-        return raw_name
-    if clean_uploader:
-        return clean_uploader
-    return raw_name or artist_id
 
 
 # ── Cursor helpers ────────────────────────────────────────────────────
@@ -336,7 +324,7 @@ async def search_galleries(
             "source_id": r.source_id,
             "source_url": r.source_url,
             "artist_id": r.artist_id,
-            "artist_name": _artist_display_name(r.artist_id, r.uploader),
+            "artist_name": artist_display_name(r.artist_id, r.uploader, account_gallery_title(r)),
             "import_mode": r.import_mode,
             "category": r.category,
             "language": r.language,

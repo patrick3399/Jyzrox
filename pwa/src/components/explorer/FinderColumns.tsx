@@ -165,7 +165,7 @@ export function FinderColumns({
               key={item.id}
               active={node.id === item.id}
               icon={Users}
-              label={item.name.replace(/^[^:]+:/, '')}
+              label={item.name}
               count={item.gallery_count}
               onClick={() => navigate({ kind: 'artist', id: item.id, label: item.name })}
             />

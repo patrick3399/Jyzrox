@@ -17,6 +17,7 @@ from core.utils import normalize_subscription_url
 from db.models import DownloadJob, Gallery, Subscription
 from services.download_mode import find_account_subscription
 from services.download_policy import normalize_download_options
+from services.library_helpers import account_gallery_title, artist_display_name
 from services.url_identity import account_gallery_key, artist_key_for_url
 
 logger = logging.getLogger(__name__)
@@ -184,12 +185,19 @@ async def list_followed(
     artists = []
     for sub in subs:
         gallery = gallery_by_sub_id.get(sub.id)
+        artist_key = _artist_key_for_subscription(sub, gallery)
+        if sub.name:
+            artist_name = sub.name
+        elif gallery:
+            artist_name = artist_display_name(artist_key, gallery.uploader, account_gallery_title(gallery))
+        else:
+            artist_name = artist_display_name(artist_key, None) if artist_key else None
         artists.append(
             {
                 "id": sub.id,
                 "source": sub.source or (gallery.source if gallery else ""),
-                "artist_id": _artist_key_for_subscription(sub, gallery),
-                "artist_name": sub.name or (gallery.uploader if gallery else None),
+                "artist_id": artist_key,
+                "artist_name": artist_name,
                 "artist_avatar": sub.avatar_url,
                 "cover_thumb": cover_map.get(gallery.id) if gallery else None,
                 "last_checked_at": sub.last_checked_at.isoformat() if sub.last_checked_at else None,

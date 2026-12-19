@@ -208,7 +208,7 @@ export function NavigationTree({
           key={artist.id}
           active={node.kind === 'artist' && node.id === artist.id}
           icon={Users}
-          label={artist.name.replace(/^[^:]+:/, '')}
+          label={artist.name}
           count={artist.gallery_count}
           onClick={() => navigate({ kind: 'artist', id: artist.id, label: artist.name })}
         />
