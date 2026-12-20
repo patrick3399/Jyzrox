@@ -446,7 +446,25 @@ describe('Library search focus behaviour', () => {
   })
 })
 
+function mockViewport(desktop: boolean) {
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn((query: string) => ({
+      matches: desktop && query === '(min-width: 64rem)',
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })),
+  )
+}
+
 describe('Library filter panel', () => {
+  // jsdom's own matchMedia reports a 1024px (desktop) viewport; these are phone tests.
+  beforeEach(() => mockViewport(false))
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
   it('library_page_mobile_filter_button_expands_inline_panel_not_a_dialog', () => {
     const { container } = render(<LibraryPage />)
     const button = screen.getByRole('button', { name: 'library.filters' })
@@ -509,18 +527,6 @@ describe('Library search block scroll reveal', () => {
 })
 
 describe('Library filter panel on desktop', () => {
-  function mockViewport(desktop: boolean) {
-    vi.stubGlobal(
-      'matchMedia',
-      vi.fn((query: string) => ({
-        matches: desktop && query === '(min-width: 64rem)',
-        media: query,
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-      })),
-    )
-  }
-
   function scrollPage(sentinel: HTMLElement, y: number) {
     // The sentinel moves up exactly as far as the page scrolls.
     sentinel.getBoundingClientRect = () => ({ top: 100 - y, bottom: 100 - y }) as DOMRect

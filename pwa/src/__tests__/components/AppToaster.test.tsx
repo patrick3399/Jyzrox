@@ -5,11 +5,12 @@ import { act, fireEvent, render } from '@testing-library/react'
 import { toast } from 'sonner'
 import { AppToaster } from '@/components/AppToaster'
 
-// jsdom has no pointer capture; sonner calls setPointerCapture on pointerdown.
+// sonner captures the pointer on pointerdown. fireEvent never makes a pointer
+// active, so jsdom's own setPointerCapture (31.3+) would throw NotFoundError.
 beforeAll(() => {
-  Element.prototype.setPointerCapture ??= function () {}
-  Element.prototype.releasePointerCapture ??= function () {}
-  Element.prototype.hasPointerCapture ??= function () {
+  Element.prototype.setPointerCapture = function () {}
+  Element.prototype.releasePointerCapture = function () {}
+  Element.prototype.hasPointerCapture = function () {
     return false
   }
 })

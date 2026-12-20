@@ -44,9 +44,9 @@ croniter==7.0.0
     #   saq
 cryptography==51.0.1
     # via -r requirements.txt
-curl-cffi==0.17.0
+curl-cffi==0.17.1
     # via -r requirements.txt
-fastapi==0.165.2
+fastapi==0.168.3
     # via -r requirements.txt
 greenlet==3.5.6
     # via sqlalchemy
@@ -62,7 +62,7 @@ httptools==0.9.0
     # via uvicorn
 httpx==0.29.0
     # via -r requirements.txt
-idna==3.21
+idna==3.22
     # via
     #   anyio
     #   httpx
@@ -85,7 +85,7 @@ opencc-python-reimplemented==0.1.7
     # via -r requirements.txt
 opencv-python-headless==5.1.0.95
     # via -r requirements.txt
-opentelemetry-api==1.46.1
+opentelemetry-api==1.46.2
     # via fastapi
 packaging==26.4
     # via pillow-jxl-plugin
@@ -113,7 +113,7 @@ pydantic-core==2.50.5
     # via pydantic
 pydantic-settings==2.16.4
     # via -r requirements.txt
-pyparsing==3.3.3
+pyparsing==3.3.4
     # via cloudscraper
 python-dateutil==4.0.0
     # via croniter
@@ -121,11 +121,11 @@ python-dotenv==1.2.4
     # via
     #   pydantic-settings
     #   uvicorn
-python-multipart==0.0.34
+python-multipart==0.0.37
     # via -r requirements.txt
 pywavelets==1.10.0
     # via imagehash
-pyyaml==6.0.4
+pyyaml==6.0.5
     # via uvicorn
 redis[hiredis]==7.4.1
     # via
@@ -144,13 +144,13 @@ saq[redis]==0.26.5
     # via -r requirements.txt
 scipy==1.18.1
     # via imagehash
-soupsieve==4.1.4
+soupsieve==4.1.6
     # via beautifulsoup4
 sqlalchemy[asyncio]==2.1.10
     # via
     #   -r requirements.txt
     #   alembic
-starlette==1.10.0
+starlette==1.11.2
     # via fastapi
 thumbhash==0.1.2
     # via -r requirements.txt
@@ -174,13 +174,13 @@ typing-inspection==0.4.5
     #   pydantic-settings
 tzdata==2026.6
     # via python-dateutil
-urllib3==2.8.0
+urllib3==2.8.1
     # via
     #   pixivpy3
     #   requests
-uvicorn[standard]==0.55.0
+uvicorn[standard]==0.58.0
     # via -r requirements.txt
-uvloop==0.23.0
+uvloop==0.24.0
     # via uvicorn
 watchdog==7.1.1
     # via -r requirements.txt
