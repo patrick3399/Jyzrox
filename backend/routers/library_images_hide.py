@@ -12,12 +12,13 @@ from db.models import (
     Gallery,
     Image,
 )
+from services.hide_suggestions import keep_restored_bulk_images
 from services.library_helpers import check_write_access as _check_write_access
 from services.library_helpers import get_or_404_by_source as _get_or_404_by_source
-from services.library_image_visibility import active_image_count as _active_image_count
 from services.library_image_visibility import hide_image_row as _hide_image_row
 from services.library_image_visibility import hide_image_rows as _hide_image_rows
 from services.library_image_visibility import restore_image_row as _restore_image_row
+from services.library_image_visibility import restore_image_rows as _restore_image_rows
 
 _member = require_role("member")
 router = APIRouter()
@@ -104,6 +105,7 @@ async def restore_hidden_image(
     gallery = img.gallery
     _check_write_access(auth, gallery)
     remaining_pages = await _restore_image_row(db, gallery, img)
+    await keep_restored_bulk_images(db, auth, [img])
     await db.commit()
     return {"status": "ok", "remaining_pages": remaining_pages}
 
@@ -154,11 +156,7 @@ async def restore_images_batch(
     auth: dict = Depends(_member),
     db: AsyncSession = Depends(get_db),
 ):
-    """Restore multiple user-hidden images (undo of a batch hide).
-
-    Images are restored in ascending source-position order so each one lands
-    at its original page like sequential single restores would.
-    """
+    """Restore multiple user-hidden images (undo of a batch hide)."""
     gallery = await _get_or_404_by_source(db, source, source_id, auth)
     _check_write_access(auth, gallery)
 
@@ -175,12 +173,7 @@ async def restore_images_batch(
         .scalars()
         .all()
     )
-    ordered = sorted(
-        images,
-        key=lambda img: (img.source_position is None, img.source_position or 0, img.id),
-    )
-    remaining_pages = await _active_image_count(db, gallery.id)
-    for img in ordered:
-        remaining_pages = await _restore_image_row(db, gallery, img)
+    remaining_pages = await _restore_image_rows(db, gallery, list(images))
+    await keep_restored_bulk_images(db, auth, list(images))
     await db.commit()
     return {"status": "ok", "restored": len(images), "remaining_pages": remaining_pages}

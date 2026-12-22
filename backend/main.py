@@ -30,6 +30,7 @@ from routers import (
     artists,
     auth,
     backups,
+    cleanup,
     collections,
     datasets,
     download,
@@ -230,6 +231,7 @@ app.include_router(external.router, prefix="/api/external/v1")
 app.include_router(history.router, prefix="/api/history")
 app.include_router(plugins_router.router, prefix="/api/plugins")
 app.include_router(artists.router, prefix="/api/artists")
+app.include_router(cleanup.router, prefix="/api/cleanup")
 app.include_router(collections.router, prefix="/api/collections")
 app.include_router(datasets.router, prefix="/api/datasets")
 app.include_router(gallery_categories.router, prefix="/api/gallery-categories")

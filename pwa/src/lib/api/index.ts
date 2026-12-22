@@ -36,6 +36,7 @@ import { adminSites, adminQueue, adminPersonas } from './admin'
 import { search } from './search'
 import { saucenao } from './saucenao'
 import { novels } from './novels'
+import { cleanup } from './cleanup'
 
 export const api = {
   auth,
@@ -73,6 +74,7 @@ export const api = {
   search,
   saucenao,
   novels,
+  cleanup,
 }
 
 // ── Re-exported types (preserve `@/lib/api` as the single import surface) ──

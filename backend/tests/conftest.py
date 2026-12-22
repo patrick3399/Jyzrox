@@ -687,7 +687,28 @@ _SQLITE_SCHEMA = [
         token_hash TEXT UNIQUE NOT NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         last_used_at TIMESTAMP,
-        expires_at TIMESTAMP
+        expires_at TIMESTAMP,
+        scope TEXT NOT NULL DEFAULT 'full' CHECK (scope IN ('full', 'suggestions'))
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS hide_suggestions (
+        image_id INTEGER PRIMARY KEY REFERENCES images(id) ON DELETE CASCADE,
+        blob_sha256 TEXT NOT NULL,
+        score REAL NOT NULL CHECK (score >= 0 AND score <= 1),
+        reason TEXT,
+        provider TEXT NOT NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        hidden_in_bulk BOOLEAN NOT NULL DEFAULT 0
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS image_keeps (
+        image_id INTEGER PRIMARY KEY REFERENCES images(id) ON DELETE CASCADE,
+        blob_sha256 TEXT NOT NULL,
+        user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        decided_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
     )
     """,
     """
@@ -1122,6 +1143,7 @@ async def client(db_session, db_session_factory, mock_redis):
         patch("routers.external_status.async_session", db_session_factory),
         patch("routers.external_images.async_session", db_session_factory),
         patch("routers.external_download.async_session", db_session_factory),
+        patch("routers.external_suggestions.async_session", db_session_factory),
         patch("services.external_auth.async_session", db_session_factory),
         patch("routers.export.async_session", db_session_factory),
         patch("routers.settings_features.async_session", db_session_factory),
@@ -1338,6 +1360,7 @@ async def ext_client(db_session, db_session_factory, mock_redis):
         patch("routers.external_status.async_session", db_session_factory),
         patch("routers.external_images.async_session", db_session_factory),
         patch("routers.external_download.async_session", db_session_factory),
+        patch("routers.external_suggestions.async_session", db_session_factory),
         patch("services.external_auth.async_session", db_session_factory),
         patch("routers.external.get_redis", return_value=mock_redis),
         patch("services.external_auth.get_redis", return_value=mock_redis),
@@ -1411,6 +1434,7 @@ def make_client(db_session, db_session_factory, mock_redis):
             patch("routers.external_status.async_session", db_session_factory),
             patch("routers.external_images.async_session", db_session_factory),
             patch("routers.external_download.async_session", db_session_factory),
+            patch("routers.external_suggestions.async_session", db_session_factory),
             patch("services.external_auth.async_session", db_session_factory),
             patch("routers.export.async_session", db_session_factory),
             patch("routers.settings_features.async_session", db_session_factory),

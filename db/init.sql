@@ -280,6 +280,32 @@ CREATE TABLE IF NOT EXISTS api_tokens (
     expires_at      TIMESTAMPTZ
 );
 
+-- Hide suggestions and the clean-up page (ADR 0034, migration 0042)
+ALTER TABLE api_tokens ADD COLUMN IF NOT EXISTS scope TEXT NOT NULL DEFAULT 'full';
+DO $$ BEGIN
+    ALTER TABLE api_tokens ADD CONSTRAINT ck_api_tokens_scope CHECK (scope IN ('full', 'suggestions'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+CREATE TABLE IF NOT EXISTS hide_suggestions (
+    image_id    BIGINT PRIMARY KEY REFERENCES images(id) ON DELETE CASCADE,
+    blob_sha256 TEXT NOT NULL,
+    score       REAL NOT NULL CONSTRAINT ck_hide_suggestions_score CHECK (score >= 0 AND score <= 1),
+    reason      TEXT,
+    provider    TEXT NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_hide_suggestions_score ON hide_suggestions (score DESC, image_id);
+-- Migration 0043
+ALTER TABLE hide_suggestions ADD COLUMN IF NOT EXISTS hidden_in_bulk BOOLEAN NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS image_keeps (
+    image_id    BIGINT PRIMARY KEY REFERENCES images(id) ON DELETE CASCADE,
+    blob_sha256 TEXT NOT NULL,
+    user_id     BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    decided_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_image_keeps_user_id ON image_keeps (user_id) WHERE user_id IS NOT NULL;
+
 -- ── pg_trgm and GIN Indexes (tag search performance) ────────────────────────────
 
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
