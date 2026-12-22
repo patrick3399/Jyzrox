@@ -30,6 +30,24 @@ def is_jxl_file(path: Path) -> bool:
     return _is_jxl_header(header)
 
 
+def sniff_raster_media_type(data: bytes) -> str | None:
+    """Return the media type of a browser-displayable raster image, or None.
+
+    Decided from content only, so an upstream cannot make a proxy serve HTML or SVG.
+    """
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data[4:12] in (b"ftypavif", b"ftypavis"):
+        return "image/avif"
+    return None
+
+
 def validate_image_magic(file_path: Path) -> bool:
     """Validate that a file's content matches expected image magic bytes.
 

@@ -282,6 +282,9 @@ http {
             proxy_cache_use_stale error timeout updating;
             proxy_cache_key $request_uri;
             add_header X-Cache-Status $upstream_cache_status;
+            # Own add_header drops the server-level ones; this body comes from a third party.
+            add_header X-Content-Type-Options "nosniff" always;
+            add_header Content-Security-Policy "default-src 'none'; sandbox" always;
 
             proxy_pass http://api;
             proxy_set_header Host $host;
@@ -311,6 +314,9 @@ http {
             proxy_cache_use_stale error timeout updating;
             proxy_cache_key $arg_url;
             add_header X-Cache-Status $upstream_cache_status;
+            # Own add_header drops the server-level ones; this body comes from a third party.
+            add_header X-Content-Type-Options "nosniff" always;
+            add_header Content-Security-Policy "default-src 'none'; sandbox" always;
 
             limit_req zone=pixiv_proxy burst=80 nodelay;
             proxy_pass http://api;

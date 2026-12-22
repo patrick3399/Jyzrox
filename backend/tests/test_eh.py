@@ -9,10 +9,12 @@ engine, so blocked-tag filtering is fully testable with DB data.
 Auth requirement for every endpoint is verified with `unauthed_client`.
 """
 
+import json
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
+import pytest
 from sqlalchemy import text
 
 # ---------------------------------------------------------------------------
@@ -499,7 +501,6 @@ class TestEhThumbProxy:
             # LAN clients bypass the limiter outright; the bug only bites public ones.
             patch("plugins.builtin.ehentai._browse_thumb._is_private", return_value=False),
             patch("plugins.builtin.ehentai._browse_thumb.check_rate_limit", new_callable=AsyncMock) as rate_limit,
-            patch("plugins.builtin.ehentai._browse_thumb.get_credential", new_callable=AsyncMock) as credential,
         ):
             resp = await client.get(
                 "/api/eh/thumb-proxy",
@@ -509,8 +510,6 @@ class TestEhThumbProxy:
         assert resp.status_code == 200
         assert resp.content == b"cached-thumb-bytes"
         rate_limit.assert_not_called()
-        # A cache hit must also skip credential lookup / outbound fetch entirely.
-        credential.assert_not_called()
 
     async def test_thumb_proxy_cache_miss_still_consumes_rate_limit(self, client, mock_redis):
         """A cache miss does hit the CDN, so the per-user limit must still apply."""
@@ -519,11 +518,6 @@ class TestEhThumbProxy:
         with (
             patch("plugins.builtin.ehentai._browse_thumb._is_private", return_value=False),
             patch("plugins.builtin.ehentai._browse_thumb.check_rate_limit", new_callable=AsyncMock) as rate_limit,
-            patch(
-                "plugins.builtin.ehentai._browse_thumb.get_credential",
-                new_callable=AsyncMock,
-                return_value=None,
-            ),
             patch("plugins.builtin.ehentai._browse_thumb.httpx.AsyncClient") as http_client,
         ):
             http_client.return_value.__aenter__.return_value.get = AsyncMock(side_effect=httpx.HTTPError("boom"))
@@ -550,17 +544,12 @@ class TestEhThumbProxy:
             side_effect=OutOfMemoryError("command not allowed when used memory > 'maxmemory'.")
         )
         upstream = MagicMock()
-        upstream.content = b"thumb-bytes"
+        upstream.content = b"\xff\xd8\xffthumb-bytes"
         upstream.headers = {"content-type": "image/jpeg"}
         upstream.raise_for_status = MagicMock()
 
         with (
             patch("plugins.builtin.ehentai._browse_thumb._is_private", return_value=True),
-            patch(
-                "plugins.builtin.ehentai._browse_thumb.get_credential",
-                new_callable=AsyncMock,
-                return_value=None,
-            ),
             patch("plugins.builtin.ehentai._browse_thumb.httpx.AsyncClient") as http_client,
         ):
             http_client.return_value.__aenter__.return_value.get = AsyncMock(return_value=upstream)
@@ -570,7 +559,7 @@ class TestEhThumbProxy:
             )
 
         assert resp.status_code == 200
-        assert resp.content == b"thumb-bytes"
+        assert resp.content == b"\xff\xd8\xffthumb-bytes"
         mock_redis.setex.assert_awaited_once()
 
     async def test_thumb_proxy_rejects_bad_domain_before_touching_rate_limit(self, client):
@@ -586,6 +575,81 @@ class TestEhThumbProxy:
 
         assert resp.status_code == 403
         rate_limit.assert_not_called()
+
+    @staticmethod
+    def _upstream(requests: list, content: bytes, content_type: str):
+        """httpx.AsyncClient factory answering every request, recording what was sent."""
+        real_client = httpx.AsyncClient
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return httpx.Response(200, content=content, headers={"content-type": content_type})
+
+        def factory(*args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(handler)
+            return real_client(*args, **kwargs)
+
+        return factory
+
+    @pytest.mark.parametrize(
+        "url",
+        ["http://node.hath.network:8080/c2/x.webp", "https://ehgt.org/t/x.webp", "https://e-hentai.org/t/x.webp"],
+    )
+    async def test_thumb_proxy_never_sends_eh_cookies_to_image_hosts(self, client, mock_redis, url):
+        """H@H nodes are run by volunteers: the account session must not reach them."""
+        mock_redis.get = AsyncMock(return_value=None)
+        requests: list[httpx.Request] = []
+        cookies = json.dumps({"ipb_member_id": "1", "ipb_pass_hash": "secret"})
+
+        with (
+            # create=True: the module must not even import it, but a regression would.
+            patch(
+                "plugins.builtin.ehentai._browse_thumb.get_credential",
+                new_callable=AsyncMock,
+                return_value=cookies,
+                create=True,
+            ),
+            patch(
+                "plugins.builtin.ehentai._browse_thumb.httpx.AsyncClient",
+                self._upstream(requests, b"RIFF\x00\x00\x00\x00WEBPVP8 ", "image/webp"),
+            ),
+        ):
+            resp = await client.get("/api/eh/thumb-proxy", params={"url": url})
+
+        assert resp.status_code == 200
+        assert len(requests) == 1
+        assert "cookie" not in requests[0].headers
+
+    @pytest.mark.parametrize("content_type", ["text/html", "image/jpeg", "image/svg+xml"])
+    async def test_thumb_proxy_non_raster_upstream_is_rejected_and_not_cached(self, client, mock_redis, content_type):
+        """An upstream page must never be served from our origin, whatever type it claims."""
+        mock_redis.get = AsyncMock(return_value=None)
+
+        with (
+            patch(
+                "plugins.builtin.ehentai._browse_thumb.httpx.AsyncClient",
+                self._upstream([], b"<html><script>alert(1)</script></html>", content_type),
+            ),
+        ):
+            resp = await client.get("/api/eh/thumb-proxy", params={"url": "https://node.hath.network/x"})
+
+        assert resp.status_code == 502
+        mock_redis.setex.assert_not_called()
+
+    async def test_thumb_proxy_mislabelled_image_is_served_with_its_real_type(self, client, mock_redis):
+        """The type comes from the bytes, not from the upstream header."""
+        mock_redis.get = AsyncMock(return_value=None)
+
+        with (
+            patch(
+                "plugins.builtin.ehentai._browse_thumb.httpx.AsyncClient",
+                self._upstream([], b"\x89PNG\r\n\x1a\n" + b"\x00" * 16, "text/html"),
+            ),
+        ):
+            resp = await client.get("/api/eh/thumb-proxy", params={"url": "https://ehgt.org/x"})
+
+        assert resp.status_code == 200
+        assert resp.headers["content-type"] == "image/png"
 
 
 # ===========================================================================

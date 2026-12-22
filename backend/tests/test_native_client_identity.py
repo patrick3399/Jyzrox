@@ -296,7 +296,6 @@ async def test_eh_thumbnail_proxy_is_a_chrome_image_load(client, mock_redis):
 
     with (
         patch("plugins.builtin.ehentai._browse_thumb._is_private", return_value=True),
-        patch("plugins.builtin.ehentai._browse_thumb.get_credential", new_callable=AsyncMock, return_value=None),
         patch("httpx.AsyncClient", recorder.client_class),
     ):
         resp = await client.get("/api/eh/thumb-proxy", params={"url": "https://ehgt.org/t/00/01.jpg"})
