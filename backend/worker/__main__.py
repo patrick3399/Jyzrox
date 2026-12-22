@@ -4,6 +4,7 @@ import asyncio
 import signal
 
 from worker import build_workers
+from worker.liveness import record_stop_request
 
 _STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 
@@ -30,6 +31,7 @@ async def _main() -> None:
             # A repeated signal (retried `docker stop`) must not interrupt shutdown hooks midway.
             return
         stopping = True
+        record_stop_request()
         for w, task in zip(workers, tasks, strict=True):
             event = getattr(w, "event", None)
             if event is not None:
