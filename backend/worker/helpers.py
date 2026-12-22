@@ -88,9 +88,14 @@ async def _set_job_status(
         return False
     try:
         async with AsyncSessionLocal() as session:
-            job = await session.get(DownloadJob, uuid.UUID(job_id))
+            # Locked, so the cancel route's conditional UPDATE is ordered before or after this write.
+            job = await session.get(DownloadJob, uuid.UUID(job_id), with_for_update=True)
             if job:
                 if required_current_status is not None and job.status != required_current_status:
+                    return False
+                if job.status == "cancelled" and status != "cancelled":
+                    # Only a retry, which does not come through here, revives a cancelled job.
+                    logger.info("[download] job %s is cancelled; not writing %s", job_id, status)
                     return False
                 # The cancel route already recorded this; the worker only confirms it.
                 repeats_cancel = status == "cancelled" and job.status == "cancelled"

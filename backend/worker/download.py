@@ -725,7 +725,14 @@ async def _end_job(db_job_id: str | None, outcome: Outcome, importer=None) -> di
     elif outcome.release == "abort":
         await importer.abort()
     error_args = () if outcome.error is None else (outcome.error,)
-    await _set_job_status(db_job_id, outcome.status, *error_args)
+    written = await _set_job_status(db_job_id, outcome.status, *error_args)
+    if not written and outcome.status != "cancelled" and await _is_job_cancelled_in_db(db_job_id):
+        # A cancel landed after the last guard. It keeps the job; what was already
+        # ingested stays, because its archive rows are linked and a rollback would
+        # leave pages that no later run fetches again.
+        if outcome.subscription:
+            await _set_subscription_result(db_job_id, "cancelled")
+        return {"status": "cancelled"}
     if outcome.subscription:
         kwargs = {} if outcome.advance_success is None else {"advance_success": outcome.advance_success}
         await _set_subscription_result(db_job_id, outcome.status, *error_args, **kwargs)
@@ -1177,7 +1184,9 @@ async def _post_process(
             import_success_count=import_success_count,
         )
         response = await _end_job(db_job_id, verdict)
-        if verdict.status == "failed":
+        if response["status"] == "cancelled":
+            logger.info("[download] cancelled during finalize, ingested files kept: %s", url)
+        elif verdict.status == "failed":
             logger.error("[download] all imported files failed: %s failures=%d", url, len(import_failures))
         elif verdict.status == "partial":
             logger.warning(

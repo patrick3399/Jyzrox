@@ -660,3 +660,64 @@ async def test_admission_token_is_released_after_the_terminal_write(run):
         await download_job({}, "u", db_job_id=run.jid)
 
     assert [s[0] for s in run.steps()] == ["status", "run", "release", "wake"]
+
+
+# ── a cancel that lands after the last guard ────────────────────────────
+
+
+@pytest.fixture
+def real_status(run, db_session_factory):
+    """Write the job status for real, with the cancel route winning the race during finalize."""
+    from sqlalchemy import update
+
+    from db.models import DownloadJob
+    from worker.download import _is_job_cancelled_in_db
+    from worker.helpers import _set_job_status
+
+    async def cancel_then_finalize(target_dir, *, partial):
+        async with db_session_factory() as session:
+            await session.execute(update(DownloadJob).where(DownloadJob.id == run.job.id).values(status="cancelled"))
+            await session.commit()
+        run.log.append(("finalize", partial))
+        return 42
+
+    run.files = ["1.jpg"]
+    run.importer.finalize = AsyncMock(side_effect=cancel_then_finalize)
+    run.patches["worker.download._set_job_status"] = _set_job_status
+    run.patches["worker.download._is_job_cancelled_in_db"] = _is_job_cancelled_in_db
+    run.patches["worker.helpers.AsyncSessionLocal"] = db_session_factory
+    run.patches["worker.helpers.publish_job_event"] = run.rec("job_event")
+
+    async def stored() -> str:
+        async with db_session_factory() as session:
+            return (await session.get(DownloadJob, run.job.id)).status
+
+    return stored
+
+
+@pytest.mark.parametrize("extra", [{}, {"failed_pages": [2]}])
+async def test_cancel_during_finalize_is_not_overwritten_by_the_verdict(run, real_status, extra):
+    """The user was told "cancelled"; the finished ingest must not turn that into done or partial."""
+    run.result = make_result(**extra)
+
+    assert await run.go() == {"status": "cancelled"}
+    assert await real_status() == "cancelled"
+    assert run.steps()[-1] == ("sub", "cancelled")
+    names = [entry[0] for entry in run.log]
+    # The ingest is committed and its archive rows are linked: rolling it back
+    # would leave pages that no later run downloads again.
+    assert "cleanup" not in names
+    assert "job_event" not in names
+
+
+async def test_exception_after_a_cancel_does_not_turn_the_job_failed(run, real_status):
+    finalize = run.importer.finalize.side_effect
+
+    async def cancel_then_raise(target_dir, *, partial):
+        await finalize(target_dir, partial=partial)
+        raise RuntimeError("late")
+
+    run.importer.finalize = AsyncMock(side_effect=cancel_then_raise)
+
+    assert await run.go() == {"status": "cancelled"}
+    assert await real_status() == "cancelled"
