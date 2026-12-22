@@ -15,6 +15,10 @@ x-backend-env: &backend-env
   PGID: ${PGID:-1042}
   DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-vault}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-vault}
   NOVEL_REPO_PATH: /data/novel
+  # ADR 0031: trace tier. api/worker do not depend on it and run without it.
+  TELEMETRY_URL: redis://:${REDIS_PASSWORD}@telemetry:6379/0
+  # Empty = application default.
+  LOG_STDOUT_LEVEL: ${LOG_STDOUT_LEVEL:-}
 
 x-backend-depends: &backend-depends
   postgres:
@@ -328,6 +332,27 @@ services:
           memory: 1536M
         reservations:
           memory: 256M
+    logging: *default-logging
+
+  telemetry:
+    # ADR 0031: RAM-only trace tier. No volume, no RDB/AOF, evicts freely.
+    # Never required for correctness; api/worker run without it.
+    image: valkey/valkey:9-alpine
+    command: valkey-server --save "" --appendonly no --requirepass ${REDIS_PASSWORD} --maxmemory ${TELEMETRY_MAXMEMORY:-256mb} --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "valkey-cli", "-a", "${REDIS_PASSWORD}", "--no-auth-warning", "ping"]
+      interval: 30s
+      timeout: 3s
+      retries: 5
+    networks:
+      - backend
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 384M
     logging: *default-logging
 
 volumes:
