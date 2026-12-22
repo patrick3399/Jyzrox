@@ -9,9 +9,11 @@ import { PageContainer } from '@/components/layout/PageContainer'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { LoadingSpinner } from '@/components/LoadingSpinner'
 import { ActivityFeed } from '@/components/logs/ActivityFeed'
-import { LegacyLogViewer } from '@/components/logs/LegacyLogViewer'
+import { IssuesView } from '@/components/logs/IssuesView'
+import { TraceView } from '@/components/logs/TraceView'
+import type { TraceUiFilters } from '@/lib/trace'
 
-const TABS = ['activity', 'logs'] as const
+const TABS = ['activity', 'issues', 'trace'] as const
 type Tab = (typeof TABS)[number]
 
 function nextTab(key: string, index: number): number | null {
@@ -28,6 +30,8 @@ export default function LogsPage() {
   const { data: profile } = useProfile()
   const role = profile?.role
   const [tab, setTab] = useState<Tab>('activity')
+  // Held here so a request id clicked in another tab, and the filters, survive tab switches.
+  const [traceFilters, setTraceFilters] = useState<TraceUiFilters>({ stream: 'http' })
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([])
 
   useEffect(() => {
@@ -35,6 +39,11 @@ export default function LogsPage() {
   }, [role, router])
 
   if (role && role !== 'admin') return null
+
+  function showRequest(rid: string) {
+    setTraceFilters((filters) => ({ stream: filters.stream, rid }))
+    setTab('trace')
+  }
 
   function handleTabKey(e: KeyboardEvent, index: number) {
     const next = nextTab(e.key, index)
@@ -48,7 +57,7 @@ export default function LogsPage() {
   return (
     <PageContainer variant="secondary" className="space-y-4">
       <PageHeader title={t('logs.title')} spacing="none" />
-      {/* Both tabs read admin-only endpoints, so nothing mounts until the role is known. */}
+      {/* Every tab reads admin-only endpoints, so nothing mounts until the role is known. */}
       {role !== 'admin' ? (
         <LoadingSpinner />
       ) : (
@@ -90,7 +99,13 @@ export default function LogsPage() {
               aria-labelledby={`logs-tab-${id}`}
               hidden={tab !== id}
             >
-              {tab === id && (id === 'activity' ? <ActivityFeed /> : <LegacyLogViewer />)}
+              {tab !== id ? null : id === 'activity' ? (
+                <ActivityFeed onRid={showRequest} />
+              ) : id === 'issues' ? (
+                <IssuesView />
+              ) : (
+                <TraceView filters={traceFilters} onFiltersChange={setTraceFilters} />
+              )}
             </div>
           ))}
         </>

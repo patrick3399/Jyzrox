@@ -8,6 +8,7 @@ import { t } from '@/lib/i18n'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
+import { LoggingStorage } from '@/components/settings/LoggingStorage'
 
 export default function LoggingSettingsPage() {
   useLocale()
@@ -67,6 +68,7 @@ export default function LoggingSettingsPage() {
           <p className="text-[10px] text-vault-text-muted italic">
             {t('settings.logLevelNginxHint')}
           </p>
+          <LoggingStorage />
         </div>
       </div>
     </div>

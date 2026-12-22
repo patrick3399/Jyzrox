@@ -35,9 +35,6 @@ const ALLOWED_UNUSED: Set<string> = new Set([
   'settings.checkEhCookies', // credentials page: cookie validation button
   'tags.batchImportTranslations', // admin: bulk tag translation import
   'import_.rescanGallery', // library detail: per-gallery rescan button
-  // wired in the P2 settings page (plan-2026-11-07-tiered-logging)
-  'activity.getRetention',
-  'activity.setRetention',
 ])
 
 // ── Source file scanner ───────────────────────────────────────────────

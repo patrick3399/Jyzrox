@@ -4,7 +4,7 @@ import { useId, useMemo, useState } from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { t } from '@/lib/i18n'
 import { useLocale } from '@/components/LocaleProvider'
-import { activityTitle, groupActivity } from '@/lib/activity'
+import { activityTitle, groupActivity, visibleOutcome } from '@/lib/activity'
 import { useActivity } from '@/hooks/useActivity'
 import type { ActivityParams } from '@/lib/api/activity'
 import type { ActivityGroup, ActivityItem } from '@/lib/types'
@@ -36,10 +36,12 @@ function actorName(item: ActivityItem): string {
   return item.user_id === null ? t('activity.unknownUser') : `#${item.user_id}`
 }
 
-function GroupRow({ group }: { group: ActivityGroup }) {
+function GroupRow({ group, onRid }: { group: ActivityGroup; onRid?: (rid: string) => void }) {
   const [open, setOpen] = useState(false)
   const panelId = useId()
   const { head } = group
+  const outcome = visibleOutcome(head)
+  const rid = head.request_id
   const ts = new Date(head.created_at)
 
   return (
@@ -64,9 +66,9 @@ function GroupRow({ group }: { group: ActivityGroup }) {
             {head.resource_label ? ` · ${head.resource_label}` : ''}
           </span>
         </span>
-        {head.outcome && (
-          <Badge tone={OUTCOME_TONES[head.outcome]} className="shrink-0">
-            {t(`activity.outcome.${head.outcome}`)}
+        {outcome && (
+          <Badge tone={OUTCOME_TONES[outcome]} className="shrink-0">
+            {t(`activity.outcome.${outcome}`)}
           </Badge>
         )}
         <span className="shrink-0 text-vault-text-muted" aria-hidden="true">
@@ -85,16 +87,25 @@ function GroupRow({ group }: { group: ActivityGroup }) {
                 ? ` (${it.resource_type} ${it.resource_id})`
                 : ''}
               {it.details ? `\n${JSON.stringify(it.details)}` : ''}
-              {it.request_id ? `\nrid=${it.request_id}` : ''}
             </pre>
           ))}
+          {rid && (
+            <button
+              type="button"
+              onClick={() => onRid?.(rid)}
+              aria-label={t('logs.filterByRid', { rid })}
+              className="max-w-full min-h-10 break-all text-left text-[11px] font-mono text-vault-accent hover:underline"
+            >
+              rid={rid}
+            </button>
+          )}
         </div>
       )}
     </li>
   )
 }
 
-export function ActivityFeed() {
+export function ActivityFeed({ onRid }: { onRid?: (rid: string) => void }) {
   useLocale()
   const [category, setCategory] = useState(0)
   const [failedOnly, setFailedOnly] = useState(false)
@@ -146,7 +157,7 @@ export function ActivityFeed() {
       {groups.length > 0 ? (
         <ul className="bg-vault-card rounded-lg border border-vault-border overflow-hidden">
           {groups.map((g) => (
-            <GroupRow key={g.key} group={g} />
+            <GroupRow key={g.key} group={g} onRid={onRid} />
           ))}
         </ul>
       ) : (

@@ -51,6 +51,11 @@ export function activityTitle(item: ActivityItem): string {
   return KNOWN_ACTIVITY_ACTIONS.has(item.action) ? t(`activity.action.${item.action}`) : item.action
 }
 
+/** A system alert reports a problem, so only its failure is worth a badge. */
+export function visibleOutcome(item: ActivityItem): ActivityItem['outcome'] {
+  return item.action.startsWith('system.') && item.outcome !== 'failed' ? null : item.outcome
+}
+
 /** Merge rows that share a request id; an event row heads its group. */
 export function groupActivity(items: ActivityItem[]): ActivityGroup[] {
   const groups: ActivityGroup[] = []

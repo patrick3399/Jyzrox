@@ -1,6 +1,6 @@
 'use client'
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
-import type { WsMessage, LogEntry, GdlUpgradeEvent } from './types'
+import type { WsMessage, TraceLogEntry, GdlUpgradeEvent } from './types'
 
 export interface JobUpdateEvent {
   job_id: string
@@ -36,7 +36,7 @@ interface WsEventContextValue {
 }
 
 interface WsLogContextValue {
-  lastLogEntry: LogEntry | null
+  lastLogEntry: TraceLogEntry | null
 }
 
 interface WsGdlContextValue {
@@ -90,7 +90,7 @@ export function WsProvider({ children }: { children: React.ReactNode }) {
   const [lastJobUpdate, setLastJobUpdate] = useState<JobUpdateEvent | null>(null)
   const [lastSubCheck, setLastSubCheck] = useState<SubCheckEvent | null>(null)
   const [lastEvent, setLastEvent] = useState<WsMessage | null>(null)
-  const [lastLogEntry, setLastLogEntry] = useState<LogEntry | null>(null)
+  const [lastLogEntry, setLastLogEntry] = useState<TraceLogEntry | null>(null)
   const [lastGdlUpgrade, setLastGdlUpgrade] = useState<GdlUpgradeEvent | null>(null)
   const wsRef = useRef<WebSocket | null>(null)
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -126,7 +126,7 @@ export function WsProvider({ children }: { children: React.ReactNode }) {
         } else if (msg.type === 'subscription_checking' && msg.sub_id) {
           setLastSubCheck({ sub_id: msg.sub_id, status: 'checking', new_works: 0, job_id: null })
         } else if (msg.type === 'log_entry' && msg.log) {
-          setLastLogEntry(msg.log as LogEntry)
+          setLastLogEntry(msg.log as TraceLogEntry)
         } else if (msg.type === 'gdl_upgrade') {
           setLastGdlUpgrade({
             status: (msg.status as GdlUpgradeEvent['status']) ?? 'failed',
