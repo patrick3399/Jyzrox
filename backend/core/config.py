@@ -12,6 +12,7 @@ class Settings(BaseSettings):
 
     # Redis
     redis_url: str = "redis://redis:6379"
+    telemetry_url: str = ""  # RAM-only trace tier (ADR 0031); empty disables it
 
     # Security
     credential_encrypt_key: str
