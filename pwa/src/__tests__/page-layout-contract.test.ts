@@ -23,6 +23,7 @@ const LAYOUT: Record<string, Kind> = {
   '/artists/[artistId]': 'primary',
   '/collections': 'primary',
   '/collections/[id]': 'primary',
+  '/cleanup': 'secondary',
   '/datasets': 'primary',
   '/datasets/[id]': 'primary',
   '/history': 'primary',

@@ -134,7 +134,13 @@ export const explorer = {
     ),
   purgeImages: (
     galleryId: number,
-    body: { image_ids?: number[]; all_hidden?: boolean; dry_run: boolean },
+    body: {
+      image_ids?: number[]
+      all_hidden?: boolean
+      /** Images hidden after this timestamp are left alone. */
+      hidden_before?: string
+      dry_run: boolean
+    },
   ) =>
     apiFetch<ExplorerPurgeResult>(`/api/explorer/galleries/${galleryId}/images/purge`, {
       method: 'POST',

@@ -47,11 +47,15 @@ export interface EhAccount {
 
 // ── API Tokens ──────────────────────────────────────────────────────
 
+/** `suggestions` may only post hide suggestions and read what that needs. */
+export type ApiTokenScope = 'full' | 'suggestions'
+
 export interface ApiTokenInfo {
   id: string
   name: string | null
   token?: string // raw token, only present right after creation
   token_prefix?: string // first 8 chars of hash, from list API
+  scope: ApiTokenScope
   created_at: string | null
   last_used_at: string | null
   expires_at: string | null

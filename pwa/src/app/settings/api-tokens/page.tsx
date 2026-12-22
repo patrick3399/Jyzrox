@@ -11,7 +11,7 @@ import { toast } from 'sonner'
 import { copyTextWithToast } from '@/lib/clipboard'
 import { api } from '@/lib/api'
 import { Copy } from 'lucide-react'
-import type { ApiTokenInfo } from '@/lib/types'
+import type { ApiTokenInfo, ApiTokenScope } from '@/lib/types'
 import { Button } from '@/components/ui/button'
 
 export default function ApiTokensSettingsPage() {
@@ -22,6 +22,7 @@ export default function ApiTokensSettingsPage() {
   const [apiTokensLoading, setApiTokensLoading] = useState(false)
   const [newTokenName, setNewTokenName] = useState('')
   const [newTokenExpiry, setNewTokenExpiry] = useState<string>('')
+  const [newTokenScope, setNewTokenScope] = useState<ApiTokenScope>('full')
   const [tokenCreating, setTokenCreating] = useState(false)
   const [deletingTokenId, setDeletingTokenId] = useState<string | null>(null)
 
@@ -44,17 +45,18 @@ export default function ApiTokensSettingsPage() {
     setTokenCreating(true)
     try {
       const expDays = newTokenExpiry ? Number(newTokenExpiry) : undefined
-      const created = await api.tokens.create(newTokenName.trim(), expDays)
+      const created = await api.tokens.create(newTokenName.trim(), expDays, newTokenScope)
       setApiTokens((prev) => [created, ...prev])
       toast.success(t('settings.tokenCreated'))
       setNewTokenName('')
       setNewTokenExpiry('')
+      setNewTokenScope('full')
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t('settings.failedCreateToken'))
     } finally {
       setTokenCreating(false)
     }
-  }, [newTokenName, newTokenExpiry])
+  }, [newTokenName, newTokenExpiry, newTokenScope])
 
   const handleDeleteToken = useCallback(async (tokenId: string) => {
     if (!window.confirm(t('settings.confirmDeleteToken'))) return
@@ -117,6 +119,28 @@ export default function ApiTokensSettingsPage() {
                 <option value="365">{t('settings.year1')}</option>
               </select>
             </div>
+            <div>
+              <label htmlFor="token-scope" className="block text-xs text-vault-text-muted mb-1">
+                {t('settings.tokenScope')}
+              </label>
+              <select
+                id="token-scope"
+                value={newTokenScope}
+                onChange={(e) => setNewTokenScope(e.target.value as ApiTokenScope)}
+                aria-describedby="token-scope-hint"
+                className={inputClass}
+              >
+                <option value="full">{t('settings.tokenScopeFull')}</option>
+                <option value="suggestions">{t('settings.tokenScopeSuggestions')}</option>
+              </select>
+              <p id="token-scope-hint" className="mt-1 text-xs text-vault-text-muted">
+                {t(
+                  newTokenScope === 'full'
+                    ? 'settings.tokenScopeFullHint'
+                    : 'settings.tokenScopeSuggestionsHint',
+                )}
+              </p>
+            </div>
             <Button
               variant="primary"
               size="md"
@@ -166,6 +190,16 @@ export default function ApiTokensSettingsPage() {
                         <div className="flex items-center gap-2">
                           <span className="text-sm text-vault-text font-medium">
                             {tk.name || t('settings.unnamed')}
+                          </span>
+                          <span
+                            data-testid="token-scope"
+                            className="text-[10px] border border-vault-border text-vault-text-muted px-1.5 py-0.5 rounded"
+                          >
+                            {t(
+                              tk.scope === 'suggestions'
+                                ? 'settings.tokenScopeSuggestions'
+                                : 'settings.tokenScopeFull',
+                            )}
                           </span>
                           {isExpired && (
                             <span className="text-[10px] bg-red-900/40 text-red-400 px-1.5 py-0.5 rounded">
