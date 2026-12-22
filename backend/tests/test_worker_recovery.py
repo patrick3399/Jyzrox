@@ -173,7 +173,7 @@ def _startup_patches(redis_mock, session, mock_enqueue=None, mock_emit=None):
         patch("core.schema_guard.assert_db_at_head", new_callable=AsyncMock),
         patch("core.redis_client.init_redis", new_callable=AsyncMock),
         patch("core.redis_client.get_redis", return_value=redis_mock),
-        patch("core.log_handler.install_log_handler"),
+        patch("core.logging_setup.install_trace_handler"),
         patch("core.log_handler.apply_log_level_from_redis", new_callable=AsyncMock),
         patch("plugins.init_plugins", new_callable=AsyncMock),
         patch("core.site_config.site_config_service", mock_site_config),

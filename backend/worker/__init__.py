@@ -19,6 +19,7 @@ from core.logging_setup import configure_logging
 from core.redis_client import close_redis
 from core.request_context import bind_job_request_id
 from core.scheduled_task_catalog import CATALOG
+from core.trace_hooks import trace_job_finish, trace_job_start
 from core.watcher import LibraryWatcher
 from services.memory_diag import read_container_oom_kills
 from worker.backup import database_backup_job
@@ -398,6 +399,9 @@ async def startup(ctx: dict) -> None:
     from core.activity import recorder
 
     recorder.start()
+    from core.telemetry import sink as telemetry_sink
+
+    telemetry_sink.start()
     r = get_redis()
     ctx["redis"] = r  # plain Redis client
     # Before anything else touches state: did the previous run get to shut down?
@@ -408,9 +412,10 @@ async def startup(ctx: dict) -> None:
     await start_run_marker(r)
     # Migrate any jobs left in the legacy 'default' queue (one-time, idempotent)
     await _migrate_default_queue(r)
-    from core.log_handler import apply_log_level_from_redis, install_log_handler
+    from core.log_handler import apply_log_level_from_redis
+    from core.logging_setup import install_trace_handler
 
-    install_log_handler("worker")
+    install_trace_handler("worker")
     await apply_log_level_from_redis("worker")
     from plugins import init_plugins
 
@@ -782,6 +787,9 @@ async def shutdown(ctx: dict) -> None:
     from core.activity import recorder
 
     await recorder.stop()
+    from core.telemetry import sink as telemetry_sink
+
+    await telemetry_sink.stop()
     r = ctx.get("redis")
     if r is not None:
         await r.delete("watcher:status")
@@ -898,57 +906,13 @@ async def rate_limit_schedule_job(ctx: dict) -> dict:
 
 
 async def log_cleanup_job(ctx: dict) -> dict:
-    """Trim the system_logs list and prune activity rows past their retention."""
-    from datetime import UTC, datetime, timedelta
-
-    from core.redis_client import get_redis
-
-    r = get_redis()
-
-    # Read settings
-    max_entries_val = await r.get("setting:log_max_entries")
-    log_retention_days_val = await r.get("setting:log_retention_days")
-
-    try:
-        max_entries = int(max_entries_val) if max_entries_val is not None else 10000
-    except ValueError, TypeError:
-        max_entries = 10000
-
-    try:
-        log_retention_days = int(log_retention_days_val) if log_retention_days_val is not None else 7
-    except ValueError, TypeError:
-        log_retention_days = 7
-
-    cutoff = datetime.now(UTC) - timedelta(days=log_retention_days)
-
-    raw_list = await r.lrange("system_logs", 0, -1)
-    kept = []
-    removed = 0
-    for raw in raw_list:
-        try:
-            entry = json.loads(raw.decode() if isinstance(raw, bytes) else raw)
-            ts_str = entry.get("timestamp", "")
-            ts = datetime.fromisoformat(ts_str)
-            if ts >= cutoff:
-                kept.append(raw)
-            else:
-                removed += 1
-        except Exception:
-            kept.append(raw)
-
-    # Rebuild list if any entries were removed
-    if removed > 0:
-        pipe = r.pipeline(transaction=False)
-        pipe.delete("system_logs")
-        for item in kept:
-            pipe.rpush("system_logs", item)
-        await pipe.execute()
-
-    # Cap to max_entries
-    await r.ltrim("system_logs", 0, max_entries - 1)
-
+    """Prune activity rows past retention; drop the pre-ADR-0031 Redis log buffer."""
     from core.activity import prune_activity
+    from core.redis_client import get_redis
     from services.settings_store import get_int_setting
+
+    # Idempotent: the system_logs list and its settings are gone after ADR 0031.
+    await get_redis().delete("system_logs", "setting:log_max_entries", "setting:log_retention_days")
 
     retention_days = await get_int_setting("setting:activity_retention_days", 180)
     activity_pruned = 0
@@ -957,13 +921,8 @@ async def log_cleanup_job(ctx: dict) -> dict:
     else:
         activity_pruned = await prune_activity(retention_days)
 
-    logger.info(
-        "[log_cleanup_job] Removed %d stale entries, capped to %d, pruned %d activity rows",
-        removed,
-        max_entries,
-        activity_pruned,
-    )
-    return {"removed": removed, "max_entries": max_entries, "activity_pruned": activity_pruned}
+    logger.info("[log_cleanup_job] pruned %d activity rows older than %d days", activity_pruned, retention_days)
+    return {"activity_pruned": activity_pruned}
 
 
 async def disk_monitor_job(ctx: dict) -> dict:
@@ -1389,8 +1348,8 @@ def build_workers() -> tuple:
         concurrency=concurrency[QUEUE_INTERACTIVE],
         startup=startup,
         shutdown=shutdown,
-        before_process=bind_job_request_id,
-        after_process=after_process_hook,
+        before_process=[bind_job_request_id, trace_job_start],
+        after_process=[trace_job_finish, after_process_hook],
     )
 
     worker_ingest = Worker(
@@ -1407,8 +1366,8 @@ def build_workers() -> tuple:
         ],
         concurrency=concurrency[QUEUE_INGEST],
         startup=_ingest_startup,
-        before_process=bind_job_request_id,
-        after_process=after_process_hook,
+        before_process=[bind_job_request_id, trace_job_start],
+        after_process=[trace_job_finish, after_process_hook],
     )
 
     worker_cover = Worker(
@@ -1416,8 +1375,8 @@ def build_workers() -> tuple:
         functions=[cover_thumbnail_job],
         concurrency=concurrency[QUEUE_COVER],
         startup=_cover_startup,
-        before_process=bind_job_request_id,
-        after_process=after_process_hook,
+        before_process=[bind_job_request_id, trace_job_start],
+        after_process=[trace_job_finish, after_process_hook],
     )
 
     worker_render = Worker(
@@ -1428,8 +1387,8 @@ def build_workers() -> tuple:
         ],
         concurrency=concurrency[QUEUE_RENDER],
         startup=_render_startup,
-        before_process=bind_job_request_id,
-        after_process=after_process_hook,
+        before_process=[bind_job_request_id, trace_job_start],
+        after_process=[trace_job_finish, after_process_hook],
     )
 
     return worker_interactive, worker_ingest, worker_cover, worker_render

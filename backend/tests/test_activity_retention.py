@@ -9,7 +9,6 @@ import pytest
 async def _run_log_cleanup(mock_redis, days):
     from worker import log_cleanup_job
 
-    mock_redis.lrange = AsyncMock(return_value=[])
     with (
         patch("core.redis_client.get_redis", return_value=mock_redis),
         patch("services.settings_store.get_int_setting", AsyncMock(return_value=days)) as setting,
@@ -27,6 +26,14 @@ async def test_log_cleanup_job_prunes_activity_with_configured_retention(mock_re
     assert result["activity_pruned"] == 12
 
 
+async def test_log_cleanup_job_deletes_the_legacy_redis_log_buffer(mock_redis):
+    result, _ = await _run_log_cleanup(mock_redis, 180)
+
+    mock_redis.delete.assert_awaited_once_with("system_logs", "setting:log_max_entries", "setting:log_retention_days")
+    mock_redis.lrange.assert_not_called()
+    assert result == {"activity_pruned": 12}
+
+
 @pytest.mark.parametrize("days", [0, -5])
 async def test_log_cleanup_job_zero_or_negative_activity_retention_keeps_every_row(mock_redis, days):
     result, prune = await _run_log_cleanup(mock_redis, days)
@@ -41,10 +48,15 @@ async def test_worker_shutdown_stops_the_recorder_before_the_first_redis_call():
 
     redis = AsyncMock()
     redis.delete = AsyncMock(side_effect=ConnectionError("redis is gone"))
-    with patch("core.activity.recorder.stop", AsyncMock()) as stop, pytest.raises(ConnectionError):
+    with (
+        patch("core.activity.recorder.stop", AsyncMock()) as stop,
+        patch("core.telemetry.sink.stop", AsyncMock()) as sink_stop,
+        pytest.raises(ConnectionError),
+    ):
         await shutdown({"redis": redis})
 
     stop.assert_awaited_once()
+    sink_stop.assert_awaited_once()
 
 
 async def test_worker_entry_point_flushes_entries_recorded_after_the_recorder_stopped(monkeypatch):
@@ -66,9 +78,11 @@ async def test_worker_entry_point_flushes_entries_recorded_after_the_recorder_st
     monkeypatch.setattr(activity, "recorder", activity.ActivityRecorder())
     monkeypatch.setattr(activity, "_write_batch", write)
 
-    await entry._main()
+    with patch("core.telemetry.sink.stop", AsyncMock()) as sink_stop:
+        await entry._main()
 
     assert written == ["late"]
+    sink_stop.assert_awaited_once()
 
 
 def _real_lifespan():
@@ -84,19 +98,23 @@ async def test_api_lifespan_runs_the_recorder_and_stops_it_before_redis_closes()
     recorder = MagicMock()
     recorder.start = MagicMock(side_effect=lambda: order.append("start"))
     recorder.stop = AsyncMock(side_effect=lambda: order.append("stop"))
+    sink = MagicMock()
+    sink.start = MagicMock()
+    sink.stop = AsyncMock(side_effect=lambda: order.append("sink_stop"))
 
     async def close_redis():
         order.append("close_redis")
 
     with (
         patch("core.activity.recorder", recorder),
+        patch.object(main, "telemetry_sink", sink),
         patch.object(main, "_verify_schema_current", AsyncMock()),
         patch.object(main, "init_redis", AsyncMock()),
         patch.object(main, "close_redis", close_redis),
         patch.object(main, "init_queue", AsyncMock()),
         patch.object(main, "close_queue", AsyncMock()),
         patch.object(main, "engine", AsyncMock()),
-        patch("core.log_handler.install_log_handler"),
+        patch.object(main, "install_trace_handler"),
         patch("core.log_handler.apply_log_level_from_redis", AsyncMock(return_value="INFO")),
         patch("plugins.init_plugins", AsyncMock()),
         patch("plugins.registry.plugin_registry.get_browse_routers", return_value=[]),
@@ -109,4 +127,4 @@ async def test_api_lifespan_runs_the_recorder_and_stops_it_before_redis_closes()
         async with _real_lifespan()(main.app):
             assert order == ["start"]
 
-    assert order == ["start", "stop", "close_redis"]
+    assert order == ["start", "stop", "sink_stop", "close_redis"]
