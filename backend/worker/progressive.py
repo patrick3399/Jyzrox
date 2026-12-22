@@ -18,18 +18,27 @@ from core.config import settings
 from core.database import AsyncSessionLocal
 from core.events import EventType, emit_safe
 from core.social_order import reorder_social_gallery_images
-from db.models import ExcludedBlob, Gallery, GalleryMetadataFieldState, Image
+from db.models import ExcludedBlob, Gallery, Image
 from plugins.builtin.gallery_dl._archive import drop_repair_archive, merge_repair_archive
 from plugins.models import GalleryImportData
 from services.cas import (
     create_library_symlink,
     decrement_ref_count,
-    increment_ref_count,
     library_dir,
     store_blob,
     thumb_dir,
 )
 from services.download_mode import gallery_status_on_stop
+from services.gallery_ingest import (
+    attach_job_to_gallery,
+    count_pages,
+    excluded_hashes,
+    insert_images,
+    metadata_conflict_set,
+    record_locked_title_source,
+    subscription_artist_id,
+    terminal_status,
+)
 from services.image_magic import is_jxl_file
 from services.library_sidecar import sidecar_payload_from_gallery, write_gallery_sidecar
 from services.tag_helpers import upsert_metadata_gallery_tags
@@ -82,100 +91,6 @@ def _is_url_source_id_candidate(candidate: str) -> bool:
 
     normalized = unquote(candidate).strip()
     return len(normalized) > 1 and normalized.casefold() not in _ROUTE_LIKE_SOURCE_IDS
-
-
-def _subscription_artist_id(data: GalleryImportData, source_url: str | None) -> str | None:
-    if data.artist_id:
-        return data.artist_id
-    # Only an account URL makes the gallery its own artist (ADR 0016); any
-    # other gallery without metadata artist has none, not its own id.
-    if source_url and data.source and data.source_id:
-        from plugins.builtin.gallery_dl._identity import is_account_url
-
-        if is_account_url(source_url):
-            return f"{data.source}:{data.source_id}"
-    return None
-
-
-def _title_locked_expr():
-    """Correlated EXISTS: the gallery's title is manually locked.
-
-    Explicit ``correlate(Gallery)`` keeps ``galleries`` out of the subquery
-    FROM when used inside INSERT ... ON CONFLICT.
-    """
-    from sqlalchemy import literal, literal_column
-
-    # literal_column keeps ``galleries`` out of the subquery FROM even when the
-    # expression is compiled outside an enclosing statement.
-    return (
-        select(literal(1))
-        .where(
-            GalleryMetadataFieldState.gallery_id == literal_column("galleries.id"),
-            GalleryMetadataFieldState.field_name == "title",
-            GalleryMetadataFieldState.locked.is_(True),
-        )
-        .correlate(Gallery)
-        .exists()
-    )
-
-
-def lock_aware_title_set(excluded):
-    """ON CONFLICT value for ``title``: keep a locked title, else blank-safe replace."""
-    from sqlalchemy import case
-
-    return case(
-        (_title_locked_expr(), Gallery.title),
-        else_=func.coalesce(func.nullif(excluded.title, ""), Gallery.title),
-    )
-
-
-async def record_locked_title_source(session, gallery_id: int, title: str | None) -> None:
-    """Refresh the pending source value of a locked title after a re-download.
-
-    A locked title is not overwritten by the upsert; the incoming source title
-    is stored in ``source_value`` so the workbench can show the pending diff.
-    Core statement on the field-state table only (no gallery ORM mutation).
-    """
-    if not title or not title.strip():
-        return
-    await session.execute(
-        update(GalleryMetadataFieldState)
-        .where(
-            GalleryMetadataFieldState.gallery_id == gallery_id,
-            GalleryMetadataFieldState.field_name == "title",
-            GalleryMetadataFieldState.locked.is_(True),
-        )
-        .values(source_value=title, updated_at=func.now())
-    )
-
-
-def _upsert_metadata_set(excluded, *, include_title_tags: bool) -> dict:
-    """ON CONFLICT SET mapping shared by the ensure_gallery* upserts (BR-007).
-
-    A re-download attaching to an existing gallery must not clobber non-empty
-    metadata with blank values: empty/NULL title and empty tag arrays keep the
-    existing row, artist_id only overwrites when the new value is non-NULL, and
-    source_url is first-wins (the URL the gallery was originally created from).
-    A manually locked title (``gallery_metadata_field_states.locked``) is
-    never overwritten. ``include_title_tags=False`` is for the URL-fallback path, whose title is
-    derived from the URL path and must never overwrite real metadata.
-    """
-    from sqlalchemy import case, func
-
-    set_: dict = {
-        "download_status": "downloading",
-        "artist_id": func.coalesce(excluded.artist_id, Gallery.artist_id),
-        "source_url": func.coalesce(Gallery.source_url, excluded.source_url),
-        "source_pages": func.coalesce(excluded.source_pages, Gallery.source_pages),
-    }
-    if include_title_tags:
-        set_["title"] = lock_aware_title_set(excluded)
-        # cardinality(NULL) is NULL → condition falsy → existing tags kept.
-        set_["tags_array"] = case(
-            (func.cardinality(excluded.tags_array) > 0, excluded.tags_array),
-            else_=Gallery.tags_array,
-        )
-    return set_
 
 
 def _page_num_from_name(file_path: Path) -> int | None:
@@ -332,16 +247,7 @@ class ProgressiveImporter:
                 if not self.title:
                     self.title = gallery.title
 
-            rows = (
-                (
-                    await session.execute(
-                        select(ExcludedBlob.blob_sha256).where(ExcludedBlob.gallery_id == self.gallery_id)
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            self._excluded_set = set(rows)
+            self._excluded_set = await excluded_hashes(session, self.gallery_id)
             if self._excluded_set:
                 logger.info(
                     "[progressive] loaded %d excluded blob(s) for gallery %d", len(self._excluded_set), self.gallery_id
@@ -527,13 +433,15 @@ class ProgressiveImporter:
                     uploader=import_data.uploader,
                     download_status="downloading",
                     tags_array=import_data.tags,
-                    artist_id=_subscription_artist_id(import_data, self.source_url),
+                    artist_id=subscription_artist_id(
+                        import_data.source, import_data.source_id, import_data.artist_id, self.source_url
+                    ),
                     created_by_user_id=self.user_id,
                     source_url=self.source_url,
                 )
                 .on_conflict_do_update(
                     index_elements=["source", "source_id"],
-                    set_=_upsert_metadata_set(pg_insert(Gallery).excluded, include_title_tags=True),
+                    set_=metadata_conflict_set(pg_insert(Gallery).excluded, include_title_tags=True),
                 )
                 .returning(Gallery.id)
             )
@@ -546,13 +454,7 @@ class ProgressiveImporter:
             # it with nothing (HR-008).
             await upsert_metadata_gallery_tags(session, self.gallery_id, import_data.tags)
 
-            # Link gallery_id to the DownloadJob
-            if self.db_job_id:
-                from db.models import DownloadJob
-
-                job = await session.get(DownloadJob, uuid.UUID(self.db_job_id))
-                if job:
-                    job.gallery_id = self.gallery_id
+            await attach_job_to_gallery(session, self.db_job_id, self.gallery_id)
 
             await session.commit()
 
@@ -592,7 +494,7 @@ class ProgressiveImporter:
             if trashed_id is not None:
                 return trashed_id
             excluded = pg_insert(Gallery).excluded
-            set_ = _upsert_metadata_set(excluded, include_title_tags=is_work)
+            set_ = metadata_conflict_set(excluded, include_title_tags=is_work)
             # Existing galleries gain an uploader once metadata supplies one,
             # but a blank value never overwrites a real one.
             set_["uploader"] = case(
@@ -628,12 +530,7 @@ class ProgressiveImporter:
             if is_work and tags:
                 await upsert_metadata_gallery_tags(session, self.gallery_id, tags)
 
-            if self.db_job_id:
-                from db.models import DownloadJob
-
-                job = await session.get(DownloadJob, uuid.UUID(self.db_job_id))
-                if job:
-                    job.gallery_id = self.gallery_id
+            await attach_job_to_gallery(session, self.db_job_id, self.gallery_id)
 
             await session.commit()
 
@@ -696,26 +593,19 @@ class ProgressiveImporter:
                     pages=0,
                     source_pages=None,
                     download_status="downloading",
-                    artist_id=_subscription_artist_id(
-                        GalleryImportData(source=source, source_id=source_id, title=title), self.source_url
-                    ),
+                    artist_id=subscription_artist_id(source, source_id, None, self.source_url),
                     created_by_user_id=self.user_id,
                     source_url=self.source_url,
                 )
                 .on_conflict_do_update(
                     index_elements=["source", "source_id"],
-                    set_=_upsert_metadata_set(pg_insert(Gallery).excluded, include_title_tags=False),
+                    set_=metadata_conflict_set(pg_insert(Gallery).excluded, include_title_tags=False),
                 )
                 .returning(Gallery.id)
             )
             self.gallery_id = (await session.execute(stmt)).scalar_one()
 
-            if self.db_job_id:
-                from db.models import DownloadJob
-
-                job = await session.get(DownloadJob, uuid.UUID(self.db_job_id))
-                if job:
-                    job.gallery_id = self.gallery_id
+            await attach_job_to_gallery(session, self.db_job_id, self.gallery_id)
 
             await session.commit()
 
@@ -751,13 +641,13 @@ class ProgressiveImporter:
                     uploader=data.uploader,
                     download_status="downloading",
                     tags_array=data.tags,
-                    artist_id=_subscription_artist_id(data, self.source_url),
+                    artist_id=subscription_artist_id(data.source, data.source_id, data.artist_id, self.source_url),
                     created_by_user_id=self.user_id,
                     source_url=self.source_url,
                 )
                 .on_conflict_do_update(
                     index_elements=["source", "source_id"],
-                    set_=_upsert_metadata_set(pg_insert(Gallery).excluded, include_title_tags=True),
+                    set_=metadata_conflict_set(pg_insert(Gallery).excluded, include_title_tags=True),
                 )
                 .returning(Gallery.id)
             )
@@ -770,12 +660,7 @@ class ProgressiveImporter:
             # it with nothing (HR-008).
             await upsert_metadata_gallery_tags(session, self.gallery_id, data.tags)
 
-            if self.db_job_id:
-                from db.models import DownloadJob
-
-                job = await session.get(DownloadJob, uuid.UUID(self.db_job_id))
-                if job:
-                    job.gallery_id = self.gallery_id
+            await attach_job_to_gallery(session, self.db_job_id, self.gallery_id)
 
             await session.commit()
 
@@ -927,28 +812,25 @@ class ProgressiveImporter:
                 except OSError, ValueError, OverflowError:
                     added_at = datetime.now(UTC)
 
-                img_stmt = (
-                    pg_insert(Image)
-                    .values(
-                        gallery_id=self.gallery_id,
-                        page_num=page_num,
-                        filename=file_path.name,
-                        blob_sha256=final_sha256,
-                        added_at=added_at,
-                        visibility=replacement_visibility,
-                        source_item_id=source_item_id,
-                        source_position=page_num,
-                        source_seen_at=datetime.now(UTC),
-                    )
-                    .on_conflict_do_nothing()
-                    .returning(Image.id)
+                rows = await insert_images(
+                    session,
+                    [
+                        {
+                            "gallery_id": self.gallery_id,
+                            "page_num": page_num,
+                            "filename": file_path.name,
+                            "blob_sha256": final_sha256,
+                            "added_at": added_at,
+                            "visibility": replacement_visibility,
+                            "source_item_id": source_item_id,
+                            "source_position": page_num,
+                            "source_seen_at": datetime.now(UTC),
+                        }
+                    ],
                 )
-                result = await session.execute(img_stmt)
-                inserted = result.scalar_one_or_none()
+                inserted = rows[0].id if rows else None
 
                 if inserted is not None:
-                    # New Image row was created — increment blob ref_count now.
-                    await increment_ref_count(final_sha256, session)
                     self._known_sha256s.add(final_sha256)
                     self._known_filenames.add(file_path.name)
                     if source_item_id:
@@ -1271,17 +1153,9 @@ class ProgressiveImporter:
             await self._drop_repair_shadow()
             return None
 
-        # HR-002: derive the terminal status from actual per-file outcomes
-        # instead of always reporting "complete". Any recorded failure makes
-        # the run "partial"; if every attempted file failed and none
-        # succeeded in this run, it is "failed" outright — this overrides a
-        # caller-requested "partial" since it is a worse outcome.
-        if self._import_failures and self._import_success_count == 0:
-            resolved_status = "failed"
-        elif partial or self._import_failures:
-            resolved_status = "partial"
-        else:
-            resolved_status = "complete"
+        resolved_status = terminal_status(
+            failed=len(self._import_failures), succeeded=self._import_success_count, partial=partial
+        )
         self.download_status = resolved_status
 
         async with AsyncSessionLocal() as session:
@@ -1290,12 +1164,7 @@ class ProgressiveImporter:
             gallery = await session.get(Gallery, self.gallery_id)
             if gallery:
                 await reorder_social_gallery_images(session, self.gallery_id, gallery.source)
-                count = (
-                    await session.execute(
-                        select(func.count()).where(Image.gallery_id == self.gallery_id, Image.visibility == "active")
-                    )
-                ).scalar_one()
-                gallery.pages = count
+                gallery.pages = await count_pages(session, self.gallery_id)
                 gallery.download_status = resolved_status
                 gallery.metadata_updated_at = func.now()
                 # A repair's rows reach the real archive first, then link with the rest.
@@ -1371,15 +1240,9 @@ class ProgressiveImporter:
         await self._publish_progress(force=True)
 
         async with AsyncSessionLocal() as session:
-            from sqlalchemy import func
-
             gallery = await session.get(Gallery, self.gallery_id)
             if gallery:
-                count = (
-                    await session.execute(
-                        select(func.count()).where(Image.gallery_id == self.gallery_id, Image.visibility == "active")
-                    )
-                ).scalar_one()
+                count = await count_pages(session, self.gallery_id)
                 gallery.pages = count
                 if self.pre_existing and self._prev_gallery_snapshot and count == self._preexisting_active_count:
                     # Audit #53: a cancelled/failed refresh that added nothing must
@@ -1501,8 +1364,6 @@ class ProgressiveImporter:
             return
 
         async with AsyncSessionLocal() as session:
-            from sqlalchemy import func
-
             gallery = await session.get(Gallery, self.gallery_id)
             if not gallery:
                 return
@@ -1531,12 +1392,7 @@ class ProgressiveImporter:
                 # down below, so the trigger will not override the restored value.
                 if snap.get("content_updated_at") is not None:
                     gallery.content_updated_at = snap["content_updated_at"]
-            count = (
-                await session.execute(
-                    select(func.count()).where(Image.gallery_id == self.gallery_id, Image.visibility == "active")
-                )
-            ).scalar_one()
-            gallery.pages = count
+            gallery.pages = await count_pages(session, self.gallery_id)
             await session.commit()
             zero_ref_sha256s = await cleanup_unreferenced_thumbnails(
                 session,

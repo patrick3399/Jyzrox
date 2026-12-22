@@ -44,7 +44,7 @@ async def _import_renamed(tmp_path: Path):
     with (
         patch("worker.progressive.AsyncSessionLocal", _session_cm()),
         patch("worker.progressive.store_blob", store),
-        patch("worker.progressive.increment_ref_count", AsyncMock()),
+        patch("services.gallery_ingest.increment_ref_count", AsyncMock()),
         patch("worker.progressive.create_library_symlink", AsyncMock()),
         patch.object(importer, "_publish_progress", AsyncMock()),
     ):

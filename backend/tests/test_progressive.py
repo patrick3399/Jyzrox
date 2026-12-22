@@ -272,10 +272,10 @@ class TestUpsertMetadataGuard:
         from sqlalchemy.dialects.postgresql import insert as pg_insert
 
         from db.models import Gallery
-        from worker.progressive import _upsert_metadata_set
+        from services.gallery_ingest import metadata_conflict_set
 
         excluded = pg_insert(Gallery).excluded
-        set_ = _upsert_metadata_set(excluded, include_title_tags=True)
+        set_ = metadata_conflict_set(excluded, include_title_tags=True)
 
         title_sql = _compile_pg(set_["title"])
         assert "coalesce" in title_sql, "empty excluded title must fall back to the existing row"
@@ -290,10 +290,10 @@ class TestUpsertMetadataGuard:
         from sqlalchemy.dialects.postgresql import insert as pg_insert
 
         from db.models import Gallery
-        from worker.progressive import _upsert_metadata_set
+        from services.gallery_ingest import metadata_conflict_set
 
         excluded = pg_insert(Gallery).excluded
-        set_ = _upsert_metadata_set(excluded, include_title_tags=True)
+        set_ = metadata_conflict_set(excluded, include_title_tags=True)
 
         title_sql = _compile_pg(set_["title"])
         assert "case" in title_sql
@@ -314,9 +314,9 @@ class TestUpsertMetadataGuard:
         from sqlalchemy.dialects.postgresql import insert as pg_insert
 
         from db.models import Gallery
-        from worker.progressive import _upsert_metadata_set
+        from services.gallery_ingest import metadata_conflict_set
 
-        set_ = _upsert_metadata_set(pg_insert(Gallery).excluded, include_title_tags=False)
+        set_ = metadata_conflict_set(pg_insert(Gallery).excluded, include_title_tags=False)
 
         assert "title" not in set_
 
@@ -324,10 +324,10 @@ class TestUpsertMetadataGuard:
         from sqlalchemy.dialects.postgresql import insert as pg_insert
 
         from db.models import Gallery
-        from worker.progressive import _upsert_metadata_set
+        from services.gallery_ingest import metadata_conflict_set
 
         excluded = pg_insert(Gallery).excluded
-        set_ = _upsert_metadata_set(excluded, include_title_tags=False)
+        set_ = metadata_conflict_set(excluded, include_title_tags=False)
 
         url_sql = _compile_pg(set_["source_url"])
         assert "coalesce" in url_sql
@@ -339,10 +339,10 @@ class TestUpsertMetadataGuard:
         from sqlalchemy.dialects.postgresql import insert as pg_insert
 
         from db.models import Gallery
-        from worker.progressive import _upsert_metadata_set
+        from services.gallery_ingest import metadata_conflict_set
 
         excluded = pg_insert(Gallery).excluded
-        set_ = _upsert_metadata_set(excluded, include_title_tags=False)
+        set_ = metadata_conflict_set(excluded, include_title_tags=False)
 
         assert "title" not in set_, "URL-fallback upsert derives title from the URL path (junk) — never overwrite"
         assert "tags_array" not in set_
@@ -1780,7 +1780,7 @@ class TestProgressiveImporterSymlinkGuard:
                 table = getattr(stmt, "table", None)
                 if getattr(stmt, "is_insert", False) and getattr(table, "name", None) == "images":
                     res = MagicMock()
-                    res.scalar_one_or_none.return_value = None
+                    res.all.return_value = []
                     return res
                 return await self._real.execute(stmt, *args, **kwargs)
 
@@ -2240,7 +2240,7 @@ async def _title_source_value(db_session, gid: int):
 
 
 async def test_record_locked_title_source_locked_row_gets_incoming_title(db_session):
-    from worker.progressive import record_locked_title_source
+    from services.gallery_ingest import record_locked_title_source
 
     gid = await _seed_title_state(db_session, locked=True)
     await record_locked_title_source(db_session, gid, "Source Title")
@@ -2248,7 +2248,7 @@ async def test_record_locked_title_source_locked_row_gets_incoming_title(db_sess
 
 
 async def test_record_locked_title_source_unlocked_row_is_untouched(db_session):
-    from worker.progressive import record_locked_title_source
+    from services.gallery_ingest import record_locked_title_source
 
     gid = await _seed_title_state(db_session, locked=False)
     await record_locked_title_source(db_session, gid, "Source Title")
@@ -2256,7 +2256,7 @@ async def test_record_locked_title_source_unlocked_row_is_untouched(db_session):
 
 
 async def test_record_locked_title_source_blank_or_none_title_leaves_value_unchanged(db_session):
-    from worker.progressive import record_locked_title_source
+    from services.gallery_ingest import record_locked_title_source
 
     gid = await _seed_title_state(db_session, locked=True, source_value="Old Source")
     for blank in ("", "   ", None):

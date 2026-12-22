@@ -922,7 +922,8 @@ class TestLocalImportSymlinkGuard:
         existing = MagicMock()
         existing.all = MagicMock(return_value=[])
         insert_res = MagicMock()
-        insert_res.scalar_one_or_none = MagicMock(return_value=insert_returns)
+        rows = [] if insert_returns is None else [MagicMock(id=insert_returns, blob_sha256="cc" * 32)]
+        insert_res.all = MagicMock(return_value=rows)
         count_res = MagicMock()
         count_res.scalar_one = MagicMock(return_value=1 if insert_returns else 0)
         effects = [existing, insert_res]

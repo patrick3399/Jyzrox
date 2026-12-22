@@ -14,7 +14,6 @@ from unittest.mock import patch
 import pytest
 
 from plugins.builtin.gallery_dl._identity import UrlIdentity
-from plugins.models import GalleryImportData
 
 _EH_URL = "https://e-hentai.org/g/3565356/abcdef1234/"
 _ACCOUNT_URL = "https://x.com/foo/media"
@@ -67,59 +66,41 @@ def test_gallery_dl_tag_strategy_without_artist_tag_uses_cosplayer_tag():
 # ── import fallbacks: source:source_id only for account URLs ──
 
 
-def test_importer_non_account_url_without_artist_does_not_use_gallery_id_as_artist():
-    from worker.importer import _subscription_artist_id
+def test_fallback_non_account_url_without_artist_does_not_use_gallery_id_as_artist():
+    from services.gallery_ingest import subscription_artist_id
 
     with _identity_for(_EH_IDENTITY):
-        assert _subscription_artist_id("ehentai", "3565356", None, _EH_URL) is None
+        assert subscription_artist_id("ehentai", "3565356", None, _EH_URL) is None
 
 
-def test_importer_unresolvable_url_without_artist_has_no_artist():
-    from worker.importer import _subscription_artist_id
+def test_fallback_unresolvable_url_without_artist_has_no_artist():
+    from services.gallery_ingest import subscription_artist_id
 
     with _identity_for(None):
-        assert _subscription_artist_id("ehentai", "3565356", None, _EH_URL) is None
+        assert subscription_artist_id("ehentai", "3565356", None, _EH_URL) is None
 
 
-def test_importer_account_url_without_artist_uses_account_as_artist():
-    from worker.importer import _subscription_artist_id
+def test_fallback_account_url_without_artist_uses_account_as_artist():
+    from services.gallery_ingest import subscription_artist_id
 
     with _identity_for(_ACCOUNT_IDENTITY):
-        assert _subscription_artist_id("twitter", "foo", None, _ACCOUNT_URL) == "twitter:foo"
+        assert subscription_artist_id("twitter", "foo", None, _ACCOUNT_URL) == "twitter:foo"
 
 
-def test_importer_metadata_artist_wins_without_resolving_url():
-    from worker.importer import _subscription_artist_id
+def test_fallback_metadata_artist_wins_without_resolving_url():
+    from services.gallery_ingest import subscription_artist_id
 
     with _identity_for(_EH_IDENTITY) as resolve:
-        assert _subscription_artist_id("ehentai", "3565356", "ehentai:x", _EH_URL) == "ehentai:x"
+        assert subscription_artist_id("ehentai", "3565356", "ehentai:x", _EH_URL) == "ehentai:x"
     resolve.assert_not_called()
 
 
-def _import_data(source: str, source_id: str, artist_id: str | None) -> GalleryImportData:
-    return GalleryImportData(source=source, source_id=source_id, title="t", artist_id=artist_id)
-
-
-def test_progressive_non_account_url_without_artist_does_not_use_gallery_id_as_artist():
-    from worker.progressive import _subscription_artist_id
-
-    with _identity_for(_EH_IDENTITY):
-        assert _subscription_artist_id(_import_data("ehentai", "3565356", None), _EH_URL) is None
-
-
-def test_progressive_account_url_without_artist_uses_account_as_artist():
-    from worker.progressive import _subscription_artist_id
-
-    with _identity_for(_ACCOUNT_IDENTITY):
-        assert _subscription_artist_id(_import_data("twitter", "foo", None), _ACCOUNT_URL) == "twitter:foo"
-
-
 @pytest.mark.parametrize("identity", [_EH_IDENTITY, _ACCOUNT_IDENTITY, None])
-def test_progressive_without_source_url_has_no_artist(identity):
-    from worker.progressive import _subscription_artist_id
+def test_fallback_without_source_url_has_no_artist(identity):
+    from services.gallery_ingest import subscription_artist_id
 
     with _identity_for(identity):
-        assert _subscription_artist_id(_import_data("ehentai", "3565356", None), None) is None
+        assert subscription_artist_id("ehentai", "3565356", None, None) is None
 
 
 # ── import_job re-import: a NULL artist must not erase an existing one ──
