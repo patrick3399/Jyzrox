@@ -236,7 +236,7 @@ async def import_job(
                     "pages": Gallery.pages,
                     # NULL (no artist in metadata) keeps the stored value (BR-007).
                     "artist_id": func.coalesce(pg_insert(Gallery).excluded.artist_id, Gallery.artist_id),
-                    "source_url": pg_insert(Gallery).excluded.source_url,
+                    "source_url": func.coalesce(pg_insert(Gallery).excluded.source_url, Gallery.source_url),
                 },
                 where=Gallery.deleted_at.is_(None),
             )
@@ -726,7 +726,9 @@ async def local_import_job(ctx: dict, source_dir: str, mode: str, gallery_id: in
             gallery = await session.get(Gallery, gallery_id)
             if gallery:
                 image_count = (
-                    await session.execute(select(func.count(Image.id)).where(Image.gallery_id == gallery_id))
+                    await session.execute(
+                        select(func.count(Image.id)).where(Image.gallery_id == gallery_id, Image.visibility == "active")
+                    )
                 ).scalar_one()
                 final_pages = image_count
                 gallery.pages = image_count
@@ -759,7 +761,11 @@ async def local_import_job(ctx: dict, source_dir: str, mode: str, gallery_id: in
                 existing_count = (
                     await status_session.execute(select(func.count(Image.id)).where(Image.gallery_id == gallery_id))
                 ).scalar_one()
-                gallery.pages = existing_count
+                gallery.pages = (
+                    await status_session.execute(
+                        select(func.count(Image.id)).where(Image.gallery_id == gallery_id, Image.visibility == "active")
+                    )
+                ).scalar_one()
                 gallery.download_status = "partial" if existing_count else "failed"
                 gallery.metadata_updated_at = func.now()
                 await status_session.commit()

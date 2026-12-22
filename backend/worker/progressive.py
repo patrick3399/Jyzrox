@@ -696,7 +696,9 @@ class ProgressiveImporter:
                     pages=0,
                     source_pages=None,
                     download_status="downloading",
-                    artist_id=f"{source}:{source_id}" if self.source_url and source and source_id else None,
+                    artist_id=_subscription_artist_id(
+                        GalleryImportData(source=source, source_id=source_id, title=title), self.source_url
+                    ),
                     created_by_user_id=self.user_id,
                     source_url=self.source_url,
                 )
