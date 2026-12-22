@@ -75,6 +75,8 @@ class Settings(BaseSettings):
     # Container memory alert threshold (percent of the cgroup limit); used by
     # the worker memory_monitor cron and the api memory watch (STAB-011)
     memory_alert_pct: float = 85.0
+    # Worker open-file alert threshold (percent of the soft RLIMIT_NOFILE).
+    open_files_alert_pct: float = 70.0
     # Redis alert threshold as a percentage of its configured maxmemory. Redis
     # stores control-plane state, so pressure must be visible before writes fail.
     redis_memory_alert_pct: float = 85.0

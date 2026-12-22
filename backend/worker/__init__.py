@@ -1082,6 +1082,27 @@ async def _push_redis_memory_alert(status: str) -> None:
         logger.warning("[memory_monitor] could not publish Redis alert: %s", exc)
 
 
+async def _check_open_files() -> None:
+    """Warn when the worker nears its open-file limit."""
+    from core.config import settings
+    from services.cache import push_system_alert
+    from worker import open_files
+
+    usage = open_files.sample()
+    if usage is None:
+        return
+    pct = usage.used / usage.limit * 100
+    if pct >= settings.open_files_alert_pct:
+        logger.warning(
+            "[memory_monitor] OPEN FILES HIGH: %d / %d (%.1f%%, threshold %.0f%%)",
+            usage.used,
+            usage.limit,
+            pct,
+            settings.open_files_alert_pct,
+        )
+        await push_system_alert("Worker is close to its open-file limit; restart it if downloads start to fail")
+
+
 async def memory_monitor_job(ctx: dict) -> dict:
     """Cron: warn when worker or Redis memory crosses its alert threshold.
 
@@ -1097,6 +1118,7 @@ async def memory_monitor_job(ctx: dict) -> dict:
     from worker import memory as _mem
     from worker.redis_memory import sample_redis_memory
 
+    await _check_open_files()
     redis = ctx.get("redis")
     redis_sample = await _trim_image_cache_if_needed(redis, await sample_redis_memory(redis))
     redis_status = "unknown"
