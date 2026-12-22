@@ -12,6 +12,7 @@ import asyncio
 import json
 import logging
 import os
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -23,6 +24,9 @@ from worker.helpers import compute_job_key, enqueue_download_job, enqueue_finali
 from worker.liveness import detect_unclean_exit, start_run_marker
 
 logger = logging.getLogger("worker")
+
+# Imported before any SAQ worker starts, so every job this process runs starts later.
+_PROCESS_STARTED_MS = time.time() * 1000
 
 
 # ── Schema, connections, previous run ────────────────────────────────
@@ -310,6 +314,39 @@ async def clear_process_local_keys(ctx: dict) -> None:
         await r.delete(*collection_locks)
 
     await clear_subscription_check_locks(r)
+
+
+async def release_dead_queue_jobs(ctx: dict) -> None:
+    """Failures are logged; boot continues.
+
+    A SIGKILL leaves its jobs `active` in SAQ, which ignores an enqueue with the
+    key of an unfinished job. Until the job timeout (1 h, 4 h for link hashing)
+    the recovery steps below would be dropped without an error, and SAQ then
+    aborts the job instead of retrying it.
+    """
+    from saq.job import Status
+
+    from core.queue import get_all_queues
+
+    released = 0
+    try:
+        for name, queue in get_all_queues().items():
+            for raw_id in await ctx["redis"].lrange(f"saq:{name}:active", 0, -1):
+                job_id = raw_id.decode() if isinstance(raw_id, bytes) else raw_id
+                job = await queue.job(queue.job_key_from_id(job_id))
+                # The other queues' workers may already be running jobs of this process.
+                if (
+                    job is None
+                    or job.status not in (Status.ACTIVE, Status.ABORTING)
+                    or job.started >= _PROCESS_STARTED_MS
+                ):
+                    continue
+                await queue.finish(job, Status.ABORTED, error="worker process died")
+                released += 1
+    except Exception as exc:
+        logger.error("Failed to release jobs of the previous worker process: %s", exc)
+    if released:
+        logger.warning("Released %d job(s) left active by the previous worker process", released)
 
 
 # ── Download job recovery ────────────────────────────────────────────

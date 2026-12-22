@@ -78,6 +78,7 @@ from worker.startup import (
     prepare_gallery_dl,
     recover_download_jobs,
     release_admission_tokens,
+    release_dead_queue_jobs,
     remove_orphan_configs,
     report_previous_run,
     requeue_imports,
@@ -161,6 +162,8 @@ async def startup(ctx: dict) -> None:
     await prepare_gallery_dl(ctx)
     await start_log_level_subscriber(ctx)
     await clear_process_local_keys(ctx)
+    # Before anything is re-enqueued under a key the dead process still holds.
+    await release_dead_queue_jobs(ctx)
     report = await recover_download_jobs(ctx)
     await reset_subscription_groups(ctx)
     await release_admission_tokens(ctx)

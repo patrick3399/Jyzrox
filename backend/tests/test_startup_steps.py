@@ -194,3 +194,71 @@ async def test_announce_recovery_sends_strategies_and_counts():
         "paused_strategy": "keep_paused",
         "running_failed": 2,
     }
+
+
+class _FakeQueue:
+    """The parts of a SAQ queue the release step uses, with SAQ's duplicate rule."""
+
+    def __init__(self, jobs):
+        self.jobs = {job.key: job for job in jobs}
+        self.finished = []
+
+    def job_key_from_id(self, job_id):
+        return job_id.rsplit("|", 1)[1]
+
+    async def job(self, key):
+        return self.jobs.get(key)
+
+    async def finish(self, job, status, *, error=None):
+        self.finished.append((job.key, status, error))
+
+
+def _dead_job_context(jobs):
+    queue = _FakeQueue(jobs)
+
+    async def lrange(key, *_):
+        assert key == "saq:ingest:active"
+        return [f"job|{job.key}".encode() for job in jobs] + [b"job|expired"]
+
+    return queue, {"redis": MagicMock(lrange=lrange)}
+
+
+async def test_import_active_when_worker_was_killed_is_released_but_jobs_of_this_process_are_not():
+    """SAQ drops an enqueue whose key is still active, so a killed import could not be requeued for an hour."""
+    from types import SimpleNamespace
+
+    from saq.job import Status
+
+    boot = steps._PROCESS_STARTED_MS
+    queue, ctx = _dead_job_context(
+        [
+            SimpleNamespace(key="local-import:82", status=Status.ACTIVE, started=boot - 1),
+            SimpleNamespace(key="local-import:83", status=Status.ACTIVE, started=boot + 1),
+            SimpleNamespace(key="thumbnail:9", status=Status.COMPLETE, started=boot - 1),
+        ]
+    )
+
+    with patch("core.queue.get_all_queues", return_value={"ingest": queue}):
+        await steps.release_dead_queue_jobs(ctx)
+
+    assert queue.finished == [("local-import:82", Status.ABORTED, "worker process died")]
+
+
+async def test_release_of_dead_jobs_failing_does_not_stop_the_boot(worker_log):
+    ctx = {"redis": MagicMock(lrange=AsyncMock(side_effect=ConnectionError("gone")))}
+
+    with patch("core.queue.get_all_queues", return_value={"ingest": _FakeQueue([])}):
+        await steps.release_dead_queue_jobs(ctx)
+
+    assert any("Failed to release jobs" in record.getMessage() for record in worker_log)
+
+
+def test_dead_jobs_are_released_before_anything_is_requeued():
+    import inspect
+
+    import worker
+
+    source = inspect.getsource(worker.startup)
+    release = source.index("await release_dead_queue_jobs(")
+    assert release < source.index("await recover_download_jobs(")
+    assert release < source.index("await requeue_imports(")
