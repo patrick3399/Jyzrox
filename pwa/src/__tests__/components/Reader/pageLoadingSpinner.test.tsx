@@ -96,6 +96,7 @@ function finishLoading(page: number) {
 
 describe('Reader single-page loading spinner', () => {
   beforeEach(() => {
+    localStorage.setItem('reader_help_shown', '1')
     vi.useFakeTimers()
   })
 
