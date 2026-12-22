@@ -28,23 +28,20 @@ from sqlalchemy import text
 class TestBrowseFilesystem:
     """GET /api/import/browse-fs."""
 
-    async def test_browse_fs_lists_directory_off_the_event_loop(self, client, tmp_path, monkeypatch):
-        """iterdir plus is_dir per entry hit NFS; they must not run on the API event loop thread."""
+    @staticmethod
+    def _unblock(monkeypatch, directory: Path) -> None:
+        """Let the endpoint accept `directory`: pytest tmp dirs live under /tmp, which it blocklists.
+
+        Fake only the blocklist comparison: the endpoint's own realpath(str) call, seen through
+        its module-level `os`. Path.resolve and the real listing keep using the real os.
+        """
         import os
-        import threading
         import types
 
-        (tmp_path / "b_dir").mkdir()
-        (tmp_path / "a_dir").mkdir()
-        (tmp_path / "file.txt").write_text("x")
-
-        # pytest tmp dirs live under /tmp, which the endpoint blocklists. Fake only the
-        # blocklist comparison: the endpoint's own realpath(str) call, seen through its
-        # module-level `os`. Path.resolve and the real listing keep using the real os.
         real_path_mod = os.path
 
         def _realpath(p, *args, **kwargs):
-            if isinstance(p, str) and p == str(tmp_path) and not args and not kwargs:
+            if isinstance(p, str) and p == str(directory) and not args and not kwargs:
                 return "/mnt/fake"
             return real_path_mod.realpath(p, *args, **kwargs)
 
@@ -53,6 +50,29 @@ class TestBrowseFilesystem:
         fake_os = types.SimpleNamespace(**{k: getattr(os, k) for k in dir(os)})
         fake_os.path = fake_path
         monkeypatch.setattr("routers.import_browse.os", fake_os)
+
+    async def test_browse_fs_rejects_an_alias_of_an_internal_data_dir(self, client, tmp_path, monkeypatch):
+        """A second mount of the data root (/mnt/...) has another path but the same inode."""
+        store = tmp_path / "store"
+        (store / "ab").mkdir(parents=True)
+        alias = tmp_path / "alias"
+        alias.symlink_to(store)
+        self._unblock(monkeypatch, store / "ab")
+
+        with patch("core.config.settings.data_cas_path", str(alias)):
+            resp = await client.get("/api/import/browse-fs", params={"path": str(store / "ab")})
+
+        assert resp.status_code == 400, resp.text
+
+    async def test_browse_fs_lists_directory_off_the_event_loop(self, client, tmp_path, monkeypatch):
+        """iterdir plus is_dir per entry hit NFS; they must not run on the API event loop thread."""
+        import threading
+
+        (tmp_path / "b_dir").mkdir()
+        (tmp_path / "a_dir").mkdir()
+        (tmp_path / "file.txt").write_text("x")
+
+        self._unblock(monkeypatch, tmp_path)
 
         iterdir_threads: list[int] = []
         real_iterdir = Path.iterdir

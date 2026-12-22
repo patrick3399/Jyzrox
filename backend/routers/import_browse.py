@@ -13,6 +13,7 @@ from core.config import settings
 from core.database import async_session
 from core.utils import MOUNT_EXCLUDE_FS, MOUNT_EXCLUDE_PATHS
 from db.models import Gallery
+from services.import_paths import internal_data_dirs, is_internal_data_dir
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +94,10 @@ async def browse_filesystem(path: str = "/mnt", _: dict = Depends(_member)):
     for b in blocked:
         if real_target == b or real_target.startswith(b + os.sep):
             raise HTTPException(status_code=400, detail="Cannot browse this path")
+
+    # The blocklist compares names; a second mount of the data root has other names.
+    if await asyncio.to_thread(lambda: is_internal_data_dir(str(target), internal_data_dirs())):
+        raise HTTPException(status_code=400, detail="Cannot browse this path")
 
     if not target.is_dir():
         raise HTTPException(status_code=404, detail="Directory not found")
