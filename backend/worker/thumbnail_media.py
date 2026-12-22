@@ -135,7 +135,24 @@ def _ffprobe_metadata(src: Path) -> dict:
 
 
 def _extract_video_frame(src: Path, output: Path, seek: float) -> None:
-    """Extract a single frame from video at `seek` seconds as JPEG."""
+    """Extract a single frame from video at `seek` seconds as JPEG.
+
+    Falls back to the first frame when no frame exists at or after `seek`
+    (single-frame clips, or audio that outlasts the video). ffmpeg reports
+    that either as an error or as success without an output file.
+    """
+    try:
+        _run_frame_extraction(src, output, seek)
+        if output.exists():
+            return
+    except subprocess.CalledProcessError:
+        if seek <= 0:
+            raise
+    if seek > 0:
+        _run_frame_extraction(src, output, 0)
+
+
+def _run_frame_extraction(src: Path, output: Path, seek: float) -> None:
     cmd = [
         "ffmpeg",
         "-y",
