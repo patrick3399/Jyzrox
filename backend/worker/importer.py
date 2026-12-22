@@ -24,6 +24,7 @@ from services.cas import (
     thumbnails_complete_at,
 )
 from services.gallery_categories import resolve_category
+from services.import_paths import internal_data_dirs, resolve_import_dir
 from services.library_sidecar import sidecar_payload_from_gallery, write_gallery_sidecar
 from services.link_sync import SETTLE_NS, LinkSyncResult, sync_link_gallery
 from services.source_identity import SourceFileChangedError, hash_file_with_identity
@@ -831,6 +832,8 @@ async def batch_import_job(
         raw_conflict_mode = raw_conflict_mode.decode()
     conflict_mode = raw_conflict_mode or "manual"
 
+    internal = await asyncio.to_thread(internal_data_dirs)
+
     for entry in galleries:
         abs_path = entry["path"]
         artist = entry.get("artist")
@@ -840,6 +843,8 @@ async def batch_import_job(
         rel_path = os.path.relpath(abs_path, root_dir)
 
         try:
+            # The router checked this at enqueue time; a symlink may have changed since.
+            await asyncio.to_thread(resolve_import_dir, root_dir, abs_path, internal)
             async with AsyncSessionLocal() as session:
                 category = await resolve_category(session, entry.get("category"))
                 existing = (

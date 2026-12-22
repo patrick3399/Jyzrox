@@ -25,6 +25,7 @@ from core.local_patterns import (
 from core.redis_client import get_redis
 from db.models import LibraryPath
 from services.gallery_categories import load_category_map, resolve_with_map
+from services.import_paths import internal_data_dirs, is_internal_data_dir, resolve_import_dir
 from services.media_formats import MEDIA_EXTENSIONS as _SUPPORTED_EXTS
 
 logger = logging.getLogger(__name__)
@@ -61,7 +62,10 @@ async def _validate_root_dir(root_dir: str) -> str:
     if not os.path.isabs(root_dir):
         root_dir = os.path.join(settings.library_base_path, root_dir)
 
-    real_root = os.path.realpath(root_dir)
+    try:
+        real_root = os.path.realpath(root_dir)
+    except ValueError as exc:  # embedded NUL byte
+        raise HTTPException(status_code=400, detail="Invalid path") from exc
 
     real_data = os.path.realpath(settings.data_gallery_path)
     if real_root.startswith(real_data + os.sep) or real_root == real_data:
@@ -81,8 +85,21 @@ async def _validate_root_dir(root_dir: str) -> str:
         raise HTTPException(status_code=400, detail="Path does not exist or is not a directory")
     if not os.access(real_root, os.R_OK):
         raise HTTPException(status_code=400, detail="Path is not readable")
+    if is_internal_data_dir(real_root, internal_data_dirs()):
+        raise HTTPException(status_code=400, detail="Cannot import from an internal data directory")
 
     return real_root
+
+
+def _resolve_gallery_paths(real_root: str, galleries: list[BatchGalleryItem]) -> list[str]:
+    internal = internal_data_dirs()
+    resolved = []
+    for gallery in galleries:
+        try:
+            resolved.append(resolve_import_dir(real_root, gallery.path, internal))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"Cannot import {gallery.path!r}: {exc}") from exc
+    return resolved
 
 
 def _build_pattern_regex(pattern: str) -> re.Pattern:
@@ -100,7 +117,11 @@ def _build_pattern_regex(pattern: str) -> re.Pattern:
 def _walk_media_dirs(real_root: str) -> list[tuple[str, list[str]]]:
     """Return (directory, media filenames) for every non-hidden directory holding media."""
     found: list[tuple[str, list[str]]] = []
+    internal = internal_data_dirs()
     for dirpath, dirnames, filenames in os.walk(real_root):
+        if is_internal_data_dir(dirpath, internal):
+            dirnames[:] = []
+            continue
         # Skip hidden directories
         dirnames[:] = [d for d in dirnames if not d.startswith(".")]
         media_files = [f for f in filenames if Path(f).suffix.lower() in _SUPPORTED_EXTS]
@@ -180,6 +201,9 @@ async def batch_start(
     if req.mode not in ("copy", "link"):
         raise HTTPException(status_code=400, detail="mode must be 'copy' or 'link'")
 
+    # Stats every path, which is slow on NFS: keep it off the event loop.
+    gallery_paths = await asyncio.to_thread(_resolve_gallery_paths, real_root, req.galleries)
+
     batch_id = str(uuid.uuid4())
     total = len(req.galleries)
 
@@ -222,7 +246,8 @@ async def batch_start(
     # `str` but is unusable or unregistered never reaches the job payload.
     category_map = await load_category_map(db)
     galleries_payload = [
-        {**g.model_dump(), "category": resolve_with_map(g.category, category_map)} for g in req.galleries
+        {**g.model_dump(), "path": path, "category": resolve_with_map(g.category, category_map)}
+        for g, path in zip(req.galleries, gallery_paths, strict=True)
     ]
     await core.queue.enqueue(
         "batch_import_job",
