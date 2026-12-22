@@ -190,8 +190,11 @@ async def rescan_library_job(ctx: dict) -> dict:
                                 missing_cover_thumb = True
 
                     if removed:
-                        gallery.pages = len(images) - removed
-                        if gallery.pages == 0 and gallery.import_mode == "link":
+                        removed_ids = set(images_to_delete)
+                        remaining = [img for img in images if img.id not in removed_ids]
+                        gallery.pages = sum(img.visibility == "active" for img in remaining)
+                        # Hidden images still have their files, so "gone" means no rows left.
+                        if not remaining and gallery.import_mode == "link":
                             # Mark for bulk delete — gallery row + its images handled via cascade
                             galleries_to_delete.append(gid)
                             logger.info(
@@ -199,7 +202,7 @@ async def rescan_library_job(ctx: dict) -> dict:
                                 gid,
                             )
                             continue  # skip last_scanned_at update for this gallery
-                        elif gallery.pages == 0:
+                        elif not remaining:
                             gallery.download_status = "missing"
                         logger.info(
                             "[rescan_library] gallery_id=%d: removed %d missing images, pages=%d",

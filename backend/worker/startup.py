@@ -372,7 +372,7 @@ async def _recover_running(session, r, running_strategy: str, recovery_counts: d
                 for row in (
                     await session.execute(
                         select(Image.gallery_id, func.count())
-                        .where(Image.gallery_id.in_(gallery_ids))
+                        .where(Image.gallery_id.in_(gallery_ids), Image.visibility == "active")
                         .group_by(Image.gallery_id)
                     )
                 ).all()

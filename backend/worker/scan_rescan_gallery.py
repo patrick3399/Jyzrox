@@ -267,13 +267,14 @@ async def rescan_gallery_job(ctx: dict, gallery_id: int) -> dict:
             .scalars()
             .all()
         )
-        gallery.pages = len(final_images)
+        gallery.pages = sum(img.visibility == "active" for img in final_images)
         if missing_thumb and not missing_cover_thumb:
             current_cover = _cover_image_for_gallery(gallery, final_images, excluded_set)
             if current_cover and current_cover.blob and not _has_thumb_160(current_cover.blob):
                 missing_cover_thumb = True
 
-        if gallery.pages == 0 and gallery.import_mode == "link":
+        # Hidden images still have their files, so "gone" means no rows left.
+        if not final_images and gallery.import_mode == "link":
             # All source files are gone — clean up blob references. Shared
             # thumbnails are removed only after the committed Image changes.
             # Use final_images (already queried above) — re-querying returns empty because
@@ -288,7 +289,7 @@ async def rescan_gallery_job(ctx: dict, gallery_id: int) -> dict:
             logger.info("[rescan_gallery] gallery_id=%d removed (link mode, all files gone)", gallery_id)
             return {"status": "removed", "gallery_id": gallery_id, "removed": removed, "added": 0, "pages": 0}
 
-        if gallery.pages == 0:
+        if not final_images:
             gallery.download_status = "missing"
         elif gallery.download_status == "missing":
             gallery.download_status = "complete"
