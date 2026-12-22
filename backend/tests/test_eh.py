@@ -1346,6 +1346,97 @@ class TestEhGalleryImagesPaginated:
 
 
 # ---------------------------------------------------------------------------
+# TestEhPreviewUrlExpiry
+# ---------------------------------------------------------------------------
+
+
+class TestEhPreviewUrlExpiry:
+    """Preview URLs on *.hath.network are signed and expire.
+
+    Measured 2026-12-22: cached URLs from 98 hours earlier all answered 404
+    "Invalid or expired request", while freshly scraped ones loaded. They were
+    kept for 7 days, so reopening a gallery showed broken previews.
+    """
+
+    MAX_AGE = 3600
+
+    @pytest.fixture
+    def store(self, mock_redis):
+        """Dict-backed Redis that records the TTL of every write."""
+        data: dict[str, tuple[int, Any]] = {}
+
+        async def setex(key, ttl, value):
+            data[key] = (ttl, value)
+
+        async def get(key):
+            return data[key][1] if key in data else None
+
+        mock_redis.setex = AsyncMock(side_effect=setex)
+        mock_redis.get = AsyncMock(side_effect=get)
+        data["eh:gallery:12345"] = (86400, json.dumps({**_FAKE_GALLERY_META, "pages": 200}))
+        return data
+
+    @staticmethod
+    def _client_mock(first_page: int):
+        eh_mock = _make_eh_client_mock()
+        eh_mock.base_url = "https://e-hentai.org"
+        eh_mock._http_get = AsyncMock(return_value=_make_http_response(200, text="<html></html>"))
+        eh_mock._check_auth = MagicMock(return_value=None)
+        pages = range(first_page, first_page + 20)
+        eh_mock._parse_detail_html = MagicMock(
+            return_value=({p: f"tok{p}" for p in pages}, {p: f"https://n.hath.network/{p}.webp" for p in pages})
+        )
+        return eh_mock
+
+    @staticmethod
+    def _browser_max_age(resp) -> int:
+        return int(resp.headers["cache-control"].split("max-age=")[1])
+
+    async def test_previews_endpoint_does_not_keep_signed_urls_past_their_lifetime(self, client, store):
+        with patch("plugins.builtin.ehentai._browse_gallery._make_client", return_value=self._client_mock(1)):
+            resp = await client.get("/api/eh/gallery/12345/abcdef/previews")
+
+        assert resp.status_code == 200
+        assert store["eh:previews:12345"][0] <= self.MAX_AGE
+        assert self._browser_max_age(resp) <= self.MAX_AGE
+
+    async def test_reader_window_does_not_keep_signed_urls_past_their_lifetime(self, client, store):
+        with patch("plugins.builtin.ehentai._browse_paginated._make_client", return_value=self._client_mock(1)):
+            resp = await client.get("/api/eh/gallery/12345/abcdef/images-paginated")
+
+        assert resp.status_code == 200
+        assert store["eh:imgpage:12345:0"][0] <= self.MAX_AGE
+        assert self._browser_max_age(resp) <= self.MAX_AGE
+        # pTokens do not expire and keep their long-lived cache.
+        assert store["eh:imagelist:12345"][0] > self.MAX_AGE
+
+    async def test_all_images_endpoint_does_not_keep_signed_urls_past_their_lifetime(self, client, store):
+        with patch("plugins.builtin.ehentai._browse_gallery._make_client", return_value=_make_eh_client_mock()):
+            resp = await client.get("/api/eh/gallery/12345/abcdef/images")
+
+        assert resp.status_code == 200
+        assert self._browser_max_age(resp) <= self.MAX_AGE
+
+    async def test_reader_window_does_not_renew_previews_cached_by_the_detail_page(self, client, store):
+        """Merging into that cache restarted its TTL, so old URLs in it never expired."""
+        before = (60, json.dumps({"1": "https://n.hath.network/old.webp"}))
+        store["eh:previews:12345"] = before
+
+        with patch("plugins.builtin.ehentai._browse_paginated._make_client", return_value=self._client_mock(101)):
+            await client.get("/api/eh/gallery/12345/abcdef/images-paginated", params={"start_page": 100})
+
+        assert store["eh:previews:12345"] == before
+
+    async def test_detail_page_after_reader_opened_mid_gallery_still_gets_first_previews(self, client, store):
+        with patch("plugins.builtin.ehentai._browse_paginated._make_client", return_value=self._client_mock(101)):
+            await client.get("/api/eh/gallery/12345/abcdef/images-paginated", params={"start_page": 100})
+        with patch("plugins.builtin.ehentai._browse_gallery._make_client", return_value=_make_eh_client_mock()):
+            resp = await client.get("/api/eh/gallery/12345/abcdef/previews")
+
+        assert "1" in resp.json()["previews"]
+
+
+# ---------------------------------------------------------------------------
 # TestEhImageProxy
 # ---------------------------------------------------------------------------
 

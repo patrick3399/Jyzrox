@@ -17,6 +17,9 @@ logger = logging.getLogger(__name__)
 # pTokens persistently on disk.  We use generous Redis TTLs to match.
 _TTL_GALLERY = 86400  # 24h — gallery metadata (rarely changes)
 _TTL_IMAGELIST = 604800  # 7d  — image token list (pTokens are stable)
+# Preview URLs on *.hath.network are signed and answer 404 once expired; the exact
+# lifetime is not documented. Applies to every cache holding them, browser included.
+TTL_PREVIEW_URLS = 3600  # 1h
 _TTL_PROXY_IMAGE = 86400  # 24h — proxied image bytes
 _TTL_CDN_THUMB = 86400  # 24h — EH CDN thumbnails
 _TTL_SEARCH = 300  # 5m  — search results
@@ -90,7 +93,7 @@ async def get_preview_cache(gid: int) -> dict | None:
 
 
 async def set_preview_cache(gid: int, data: dict) -> None:
-    await set_json(f"eh:previews:{gid}", data, _TTL_IMAGELIST)
+    await set_json(f"eh:previews:{gid}", data, TTL_PREVIEW_URLS)
 
 
 async def get_proxied_image(gid: int, page: int) -> bytes | None:

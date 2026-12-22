@@ -28,7 +28,7 @@ async def _fetch_detail_page_tokens(
     Fetch one EH gallery detail page and parse its pTokens/previews.
 
     Writes the result to the per-detail-page cache ``eh:imgpage:{gid}:{dp}``
-    (TTL 24 h) and returns ``(tokens, previews)`` keyed by str page number.
+    (as long as preview URLs stay valid) and returns ``(tokens, previews)`` keyed by str page number.
     Raises PermissionError / httpx.HTTPError / ValueError like other client
     calls; callers map those to HTTP responses.
     """
@@ -40,7 +40,9 @@ async def _fetch_detail_page_tokens(
     page_tokens, page_previews = client._parse_detail_html(resp.text)
     str_tokens = {str(k): v for k, v in page_tokens.items()}
     str_prevs = {str(k): v for k, v in page_previews.items()}
-    await cache.set_json(f"eh:imgpage:{gid}:{dp}", {"tokens": str_tokens, "previews": str_prevs}, 86400)
+    await cache.set_json(
+        f"eh:imgpage:{gid}:{dp}", {"tokens": str_tokens, "previews": str_prevs}, cache.TTL_PREVIEW_URLS
+    )
     return str_tokens, str_prevs
 
 
@@ -59,7 +61,7 @@ async def get_gallery_images_paginated(
     the one or two EH detail-page HTTP requests needed for the requested window.
     Suitable for lazy-loading large galleries page by page.
 
-    Cache key: ``eh:imgpage:{gid}:{detail_page}`` (per EH detail page, TTL 24 h).
+    Cache key: ``eh:imgpage:{gid}:{detail_page}`` (per EH detail page).
     Returns: {gid, images: [{page, token}], previews: {page: url}, has_more, total}
     """
     # Resolve total page count — gallery cache first.
@@ -152,10 +154,8 @@ async def get_gallery_images_paginated(
     existing.update({str(img["page"]): img["token"] for img in images})
     await cache.set_imagelist_cache(gid, existing)
 
-    # Merge previews into preview cache for consistency.
-    existing_prev = await cache.get_preview_cache(gid) or {}
-    existing_prev.update(window_previews)
-    await cache.set_preview_cache(gid, existing_prev)
+    # Not merged into the detail page's preview cache: that would restart the TTL of
+    # older URLs in it, and leave it holding only this window.
 
     return JSONResponse(
         content={
@@ -165,7 +165,7 @@ async def get_gallery_images_paginated(
             "has_more": end_page_excl < total_pages,
             "total": total_pages,
         },
-        headers={"Cache-Control": "private, max-age=86400"},
+        headers={"Cache-Control": f"private, max-age={cache.TTL_PREVIEW_URLS}"},
     )
 
 
