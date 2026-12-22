@@ -1,7 +1,7 @@
 """A stop is a durable intent: restart recovery and the retry cron must serve it, never re-run or fail it away."""
 
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 
@@ -163,7 +163,8 @@ async def test_stale_reaper_without_stop_intent_still_fails_a_zombie_job(db_sess
 
     await retry_failed_downloads_job(retry_env.ctx)
 
-    retry_env.finalize.assert_not_awaited()
+    # Only this job: the in-memory database may still hold an earlier test's stop-requested one.
+    assert call(job.id) not in retry_env.finalize.await_args_list
     await db_session.refresh(job)
     assert job.status != "running"
 

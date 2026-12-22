@@ -3,6 +3,7 @@
 import asyncio
 import signal
 
+from core import activity
 from worker import build_workers
 from worker.liveness import record_stop_request
 
@@ -47,6 +48,9 @@ async def _main() -> None:
     finally:
         for signum in _STOP_SIGNALS:
             loop.remove_signal_handler(signum)
+        # Only the interactive worker's shutdown() stops the recorder; jobs on the
+        # other queues may have finished after it.
+        await activity.recorder.stop()
 
 
 if __name__ == "__main__":

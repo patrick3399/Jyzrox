@@ -132,6 +132,7 @@ async def require_auth(
         logger.warning("Corrupted session data for %s: %s", redis_key, e)
         raise api_error(status.HTTP_401_UNAUTHORIZED, "session_invalid", locale)
 
+    request.state.auth_user_id = int(user_id_str)
     return {"user_id": int(user_id_str), "role": role}
 
 

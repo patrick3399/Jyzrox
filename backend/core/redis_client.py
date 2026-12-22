@@ -238,6 +238,7 @@ async def publish_job_event(event: dict) -> None:
                 actor_user_id=user_id,
                 resource_type="download_job",
                 resource_id=event.get("job_id"),
+                persist=not event.get("progress_only"),
                 status=status,
                 progress=event.get("progress"),
             )

@@ -6,8 +6,11 @@ import logging
 from sqlalchemy import text
 
 from core.database import async_session
+from core.request_context import current_request_id
 
 logger = logging.getLogger(__name__)
+
+_FAILED_ACTIONS = frozenset({"login_failed", "password_change_failed"})
 
 
 async def log_audit(
@@ -31,14 +34,16 @@ async def log_audit(
         async with async_session() as session:
             await session.execute(
                 text(
-                    "INSERT INTO audit_logs (user_id, action, details, ip_address, created_at) "
-                    "VALUES (:uid, :act, CAST(:det AS jsonb), CAST(:ip AS inet), now())"
+                    "INSERT INTO audit_logs (user_id, action, details, ip_address, created_at, request_id, outcome) "
+                    "VALUES (:uid, :act, CAST(:det AS jsonb), CAST(:ip AS inet), now(), :rid, :outcome)"
                 ),
                 {
                     "uid": user_id,
                     "act": action,
                     "det": details_json,
                     "ip": ip_value,
+                    "rid": current_request_id(),
+                    "outcome": "failed" if action in _FAILED_ACTIONS else "ok",
                 },
             )
             await session.commit()

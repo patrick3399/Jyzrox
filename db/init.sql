@@ -555,6 +555,18 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 CREATE INDEX IF NOT EXISTS idx_audit_logs_user_id    ON audit_logs(user_id);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_action     ON audit_logs(action);
+-- Activity log columns (ADR 0031, migration 0041)
+ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS request_id VARCHAR(64);
+ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS actor_kind VARCHAR(16) NOT NULL DEFAULT 'user';
+ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS outcome VARCHAR(16);
+ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS kind VARCHAR(16) NOT NULL DEFAULT 'event';
+CREATE INDEX IF NOT EXISTS idx_audit_logs_request_id ON audit_logs(request_id) WHERE request_id IS NOT NULL;
+DO $$ BEGIN
+    ALTER TABLE audit_logs ADD CONSTRAINT chk_audit_logs_actor_kind CHECK (actor_kind IN ('user', 'system'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
+    ALTER TABLE audit_logs ADD CONSTRAINT chk_audit_logs_kind CHECK (kind IN ('event', 'http'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 -- ── Collections ──────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS collections (

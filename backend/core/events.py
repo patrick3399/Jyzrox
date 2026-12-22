@@ -100,6 +100,8 @@ class Event:
     resource_type: str | None = None
     resource_id: int | str | None = None
     data: dict[str, Any] = field(default_factory=dict)
+    # False for repeats that only refresh the UI: published, never an activity row.
+    persist: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -124,7 +126,7 @@ class EventBus:
     _trim_counter: int = 0
 
     async def emit(self, event: Event) -> None:
-        """Publish event to Redis channels and store in recent list."""
+        """Publish event to Redis channels, store in recent list, persist policy events."""
         try:
             from core.redis_client import get_redis
 
@@ -142,6 +144,16 @@ class EventBus:
             await pipe.execute()
         except Exception as exc:
             logger.warning("EventBus.emit failed: %s", exc)
+        # Outside the Redis try: a Redis outage must not lose the durable row.
+        try:
+            from core.activity_policy import should_persist_event
+
+            if event.persist and should_persist_event(event.event_type.value):
+                from core import activity
+
+                activity.record_event(event)
+        except Exception as exc:
+            logger.warning("activity persist failed: %s", exc)
 
     async def get_recent(self, limit: int = 50) -> list[dict]:
         """Return recent events from Redis list."""
@@ -174,6 +186,7 @@ async def emit(
     actor_user_id: int | None = None,
     resource_type: str | None = None,
     resource_id: int | str | None = None,
+    persist: bool = True,
     **data: Any,
 ) -> None:
     """Convenience function — build Event and publish."""
@@ -183,6 +196,7 @@ async def emit(
         resource_type=resource_type,
         resource_id=resource_id,
         data=data,
+        persist=persist,
     )
     await event_bus.emit(event)
 
