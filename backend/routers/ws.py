@@ -10,10 +10,13 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from core.auth import verify_session
 from core.redis_client import get_pubsub, get_redis
+from core.telemetry import sink
 from services.cache import clear_system_alerts, get_system_alerts  # noqa: F401
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["websocket"])
+
+_LOG_TAIL_RETRY_S = 5.0
 
 
 async def _validate_ws_session(ws: WebSocket) -> tuple[str, str] | None:
@@ -202,22 +205,22 @@ async def _ws_receiver(ws: WebSocket) -> None:
 
 
 async def _log_stream_listener(ws: WebSocket) -> None:
-    """Subscribe to logs:stream, forward log entries to admin WS clients."""
-    pubsub = get_pubsub()
-    try:
-        await pubsub.subscribe("logs:stream")
-        async for message in pubsub.listen():
-            if message["type"] == "message":
-                data = message["data"]
-                if isinstance(data, bytes):
-                    data = data.decode()
-                await ws.send_text(json.dumps({"type": "log_entry", "log": json.loads(data)}))
-    except WebSocketDisconnect, asyncio.CancelledError:
-        raise
-    finally:
-        with contextlib.suppress(Exception):
-            await pubsub.unsubscribe("logs:stream")
-            await pubsub.aclose()
+    """Tail tr:log from the telemetry tier and forward entries to admin WS clients.
+
+    Never returns on its own: a finished task closes the whole socket.
+    """
+    last_id: str | None = None
+    while True:
+        try:
+            if last_id is None:
+                last_id = await sink.last_id("tr:log")
+            rows = await sink.tail("tr:log", last_id, block_ms=15000)
+        except Exception:
+            await asyncio.sleep(_LOG_TAIL_RETRY_S)
+            continue
+        for entry_id, entry in rows:
+            last_id = entry_id
+            await ws.send_text(json.dumps({"type": "log_entry", "log": {"id": entry_id, **entry}}))
 
 
 @router.websocket("/ws")
@@ -247,7 +250,7 @@ async def websocket_endpoint(ws: WebSocket):
         asyncio.create_task(_ping_loop(ws, user_id, role)),
         asyncio.create_task(_ws_receiver(ws)),
     ]
-    if role == "admin":
+    if role == "admin" and sink.enabled:
         tasks.append(asyncio.create_task(_log_stream_listener(ws)))
     try:
         done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)

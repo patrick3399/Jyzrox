@@ -92,6 +92,7 @@ beforeAll(() => {
 })
 
 beforeEach(() => {
+  localStorage.setItem('reader_help_shown', '1')
   prefetchImages = []
   vi.useFakeTimers()
 })

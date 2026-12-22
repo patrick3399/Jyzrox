@@ -1,22 +1,41 @@
-"""Application log viewer endpoints (admin only)."""
+"""Log level and trace viewer endpoints (admin only)."""
 
-import json
+import contextlib
 import logging
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
+from redis.exceptions import RedisError
 
 from core.auth import require_role
 from core.events import EventType, emit_safe
 from core.log_handler import read_log_level, set_log_level
-from core.redis_client import get_redis
-from services.settings_store import get_int_setting as _get_int_setting
+from core.log_redaction import redact_secrets
+from core.telemetry import sink
+from services.trace_query import TraceFilters, group_issues, scan_trace
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["logs"])
 
 _admin = require_role("admin")
+
+_STREAMS = {"http": "tr:http", "job": "tr:job", "log": "tr:log"}
+_ISSUE_SCAN_CAP = 20_000
+
+
+def _require_telemetry() -> None:
+    if not sink.enabled:
+        raise HTTPException(status_code=503, detail="telemetry_disabled")
+
+
+@contextlib.contextmanager
+def _telemetry_errors():
+    """An unreachable trace tier is a 503 the page can name, not a server error."""
+    try:
+        yield
+    except (RedisError, OSError, TimeoutError) as exc:
+        raise HTTPException(status_code=503, detail="telemetry_unavailable") from exc
 
 
 # ── Request models ────────────────────────────────────────────────────
@@ -25,10 +44,6 @@ _admin = require_role("admin")
 class LogLevelPatch(BaseModel):
     source: Literal["api", "worker"]
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
-
-
-class LogRetentionPatch(BaseModel):
-    max_entries: int = Field(ge=500, le=20000)
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────
@@ -64,76 +79,71 @@ async def patch_log_level(req: LogLevelPatch, auth: dict = Depends(_admin)):
     return {"source": req.source, "level": req.level}
 
 
-@router.get("/")
-async def get_logs(
-    level: list[str] = Query(default=[]),
-    source: list[str] = Query(default=[]),
-    search: str | None = Query(default=None),
-    limit: int = Query(default=100, ge=1, le=1000),
-    offset: int = Query(default=0, ge=0),
+@router.get("/trace")
+async def get_trace(
+    stream: Literal["http", "job", "log"] = "log",
+    level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] | None = None,
+    logger_prefix: str | None = Query(default=None, alias="logger", max_length=100),
+    search: str | None = Query(default=None, max_length=200),
+    method: Literal["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] | None = None,
+    route: str | None = Query(default=None, max_length=200),
+    status_min: int | None = Query(default=None, ge=100, le=599),
+    min_ms: float | None = Query(default=None, ge=0),
+    user_id: int | None = Query(default=None, ge=1),
+    fn: str | None = Query(default=None, max_length=100),
+    rid: str | None = Query(default=None, max_length=64),
+    before: str | None = Query(default=None, max_length=40, pattern=r"^\d+-\d+$"),
+    limit: int = Query(default=200, ge=1, le=1000),
     _: dict = Depends(_admin),
 ):
-    """Return filtered log entries from Redis with pagination."""
-    r = get_redis()
+    """Trace entries of one stream, newest first; pass ``next_before`` back for older ones."""
+    _require_telemetry()
+    filters = TraceFilters(
+        level=level,
+        logger=logger_prefix,
+        search=search,
+        method=method,
+        route=route,
+        status_min=status_min,
+        min_ms=min_ms,
+        user_id=user_id,
+        fn=fn,
+        rid=rid,
+    )
+    with _telemetry_errors():
+        return await scan_trace(_STREAMS[stream], filters, before, limit)
 
-    max_entries = await _get_int_setting("setting:log_max_entries", 2000)
-    raw_list = await r.lrange("system_logs", 0, max_entries - 1)
 
-    # Normalise filter sets
-    level_filter = {lv.upper() for lv in level if lv}
-    source_filter = {s.lower() for s in source if s}
-    search_lower = search.lower() if search else None
+@router.get("/issues")
+async def get_issues(_: dict = Depends(_admin)):
+    """WARNING+ records still in the trace tier, grouped."""
+    _require_telemetry()
+    entries: list[dict] = []
+    before = None
+    with _telemetry_errors():
+        while len(entries) < _ISSUE_SCAN_CAP:
+            rows = await sink.read("tr:log", before=before, count=2000)
+            if not rows:
+                break
+            entries.extend(e for _, e in rows)
+            before = rows[-1][0]
+    return {"issues": group_issues(entries), "scanned": len(entries)}
 
-    entries = []
-    for raw in raw_list:
-        try:
-            entry = json.loads(raw.decode() if isinstance(raw, bytes) else raw)
-        except json.JSONDecodeError, TypeError:
-            continue
 
-        if level_filter and entry.get("level", "").upper() not in level_filter:
-            continue
-        if source_filter and entry.get("source", "").lower() not in source_filter:
-            continue
-        if search_lower:
-            msg = entry.get("message", "").lower()
-            log_name = entry.get("logger", "").lower()
-            if search_lower not in msg and search_lower not in log_name:
-                continue
-
-        entries.append(entry)
-
-    total = len(entries)
-    page = entries[offset : offset + limit]
-    return {
-        "logs": page,
-        "total": total,
-        "has_more": (offset + limit) < total,
-    }
+@router.get("/telemetry")
+async def get_telemetry(_: dict = Depends(_admin)):
+    """State of the trace tier; ``dropped`` counts this API process only."""
+    if not sink.enabled:
+        return {"enabled": False}
+    try:
+        return {"enabled": True, **(await sink.info())}
+    except Exception as exc:
+        return {"enabled": True, "error": redact_secrets(str(exc)) or type(exc).__name__}
 
 
 @router.delete("/")
 async def clear_logs(_: dict = Depends(_admin)):
-    """Delete all entries from the system_logs list."""
-    r = get_redis()
-    deleted = await r.llen("system_logs")
-    await r.delete("system_logs")
-    return {"status": "ok", "deleted": deleted}
-
-
-@router.get("/retention")
-async def get_retention(_: dict = Depends(_admin)):
-    """Return current log retention settings."""
-    return {
-        "max_entries": await _get_int_setting("setting:log_max_entries", 2000),
-    }
-
-
-@router.patch("/retention")
-async def patch_retention(req: LogRetentionPatch, _: dict = Depends(_admin)):
-    """Update log retention settings."""
-    r = get_redis()
-    await r.set("setting:log_max_entries", str(req.max_entries))
-    return {
-        "max_entries": await _get_int_setting("setting:log_max_entries", 2000),
-    }
+    """Delete the trace streams."""
+    _require_telemetry()
+    with _telemetry_errors():
+        return {"status": "ok", "deleted": await sink.clear()}

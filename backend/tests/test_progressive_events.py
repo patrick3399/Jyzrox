@@ -73,7 +73,7 @@ async def _import_excluded_file(db_session, db_session_factory, tmp_path, *, inc
     with (
         patch("worker.progressive.AsyncSessionLocal", _make_session_factory_cm(db_session_factory)),
         patch("worker.progressive.store_blob", AsyncMock(return_value=MagicMock())),
-        patch("worker.progressive.increment_ref_count", AsyncMock()),
+        patch("services.gallery_ingest.increment_ref_count", AsyncMock()),
         patch("worker.progressive.create_library_symlink", AsyncMock()),
         patch("worker.progressive._validate_image_magic", return_value=True),
         patch("worker.progressive.emit_safe", AsyncMock()),

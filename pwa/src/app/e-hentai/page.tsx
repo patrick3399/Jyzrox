@@ -36,6 +36,7 @@ import {
   type DuplicateSubscriptionHint,
 } from '@/components/subscriptions/duplicateSubscription'
 import { useOpenedOnce } from '@/hooks/useOpenedOnce'
+import { useStoredState } from '@/hooks/useStoredState'
 import { toast } from 'sonner'
 import { t } from '@/lib/i18n'
 import { CATEGORY_META, GridCard, isLightColor, ListCard } from '@/components/eh/EhBrowseCards'
@@ -222,11 +223,14 @@ function BrowsePage() {
   // ── Local UI state (not part of query identity) ──
   const [inputValue, setInputValue] = useState(state.query)
   const [favSearchInput, setFavSearchInput] = useState(state.filters.favSearch)
-  const [viewMode, setViewMode] = useState<ViewMode>(getInitialViewMode)
-  const setViewModePersist = useCallback((m: ViewMode) => {
-    setViewMode(m)
-    if (typeof window !== 'undefined') localStorage.setItem(VIEW_MODE_KEY, m)
-  }, [])
+  const [viewMode, setViewMode] = useStoredState<ViewMode>(getInitialViewMode, 'grid')
+  const setViewModePersist = useCallback(
+    (m: ViewMode) => {
+      setViewMode(m)
+      if (typeof window !== 'undefined') localStorage.setItem(VIEW_MODE_KEY, m)
+    },
+    [setViewMode],
+  )
   const [colCount, setColCount] = useState(3)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const favDebounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)

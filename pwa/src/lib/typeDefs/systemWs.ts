@@ -201,13 +201,73 @@ export interface GdlUpgradeEvent {
   rollback: boolean
 }
 
-export interface LogEntry {
+export type TraceStream = 'http' | 'job' | 'log'
+
+export interface TraceLogEntry {
+  id: string
+  /** Unix seconds. */
+  ts: number
   level: 'DEBUG' | 'INFO' | 'WARNING' | 'ERROR' | 'CRITICAL'
-  source: string
   logger: string
-  message: string
-  timestamp: string
-  traceback?: string | null
+  src: string
+  msg: string
+  tpl: string
+  rid: string | null
+  exc?: string
+}
+
+export interface TraceHttpEntry {
+  id: string
+  ts: number
+  method: string
+  path: string
+  route: string | null
+  status: number
+  dur_ms: number
+  user_id: number | null
+  ip: string | null
+  rid: string | null
+}
+
+export interface TraceJobEntry {
+  id: string
+  ts: number
+  fn: string
+  queue: string | null
+  key: string
+  status: string
+  attempts: number | null
+  dur_ms: number | null
+  rid: string | null
+  err: string | null
+}
+
+export type TraceEntry = TraceHttpEntry | TraceJobEntry | TraceLogEntry
+
+export interface TracePage<T> {
+  items: T[]
+  /** Cursor for older entries. Set with no items when the scan cap was reached. */
+  next_before: string | null
+  scanned: number
+}
+
+export interface LogIssue {
+  logger: string
+  level: string
+  tpl: string
+  count: number
+  first_ts: number
+  last_ts: number
+  sample: string
+  exc: string | null
+}
+
+export interface TelemetryInfo {
+  enabled: boolean
+  used_memory?: number
+  dropped?: number
+  error?: string
+  streams?: Record<string, { length: number; oldest_ts: number | null }>
 }
 
 export interface LogLevelConfig {

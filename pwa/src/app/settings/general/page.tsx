@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useStoredState } from '@/hooks/useStoredState'
 import { useLocale } from '@/components/LocaleProvider'
 import { BackButton } from '@/components/BackButton'
 import { SUPPORTED_LOCALES, type Locale } from '@/lib/i18n'
@@ -12,17 +12,16 @@ import {
   type TagTranslationPreference,
 } from '@/lib/tagTranslation'
 
+const loadSearchHistoryEnabled = () => localStorage.getItem('eh_search_history_enabled') !== 'false'
+const loadBrowseHistoryEnabled = () => localStorage.getItem('history_enabled') !== 'false'
+const loadPerPage = () => localStorage.getItem('browse_per_page') || '25'
+
 function BrowseSettings() {
-  const [historyEnabled, setHistoryEnabled] = useState(
-    () =>
-      typeof window !== 'undefined' &&
-      localStorage.getItem('eh_search_history_enabled') !== 'false',
-  )
-  const [perPage, setPerPage] = useState(() =>
-    typeof window !== 'undefined' ? localStorage.getItem('browse_per_page') || '25' : '25',
-  )
-  const [browseHistoryEnabled, setBrowseHistoryEnabled] = useState(
-    () => typeof window !== 'undefined' && localStorage.getItem('history_enabled') !== 'false',
+  const [historyEnabled, setHistoryEnabled] = useStoredState(loadSearchHistoryEnabled, true)
+  const [perPage, setPerPage] = useStoredState(loadPerPage, '25')
+  const [browseHistoryEnabled, setBrowseHistoryEnabled] = useStoredState(
+    loadBrowseHistoryEnabled,
+    true,
   )
 
   return (
@@ -106,7 +105,7 @@ function BrowseSettings() {
 export default function GeneralSettingsPage() {
   const { locale, setLocale: changeLocale, isAutomatic } = useLocale()
   const [tagTranslationPreference, setTagTranslationPreferenceState] =
-    useState<TagTranslationPreference>(getTagTranslationPreference)
+    useStoredState<TagTranslationPreference>(getTagTranslationPreference, 'auto')
 
   return (
     <div className="max-w-2xl">

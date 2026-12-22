@@ -47,6 +47,7 @@ import { libraryFilterChips, type LibraryFilterChipKey } from '@/lib/libraryFilt
 import { sourceDisplayName } from '@/lib/sourceStyle'
 import { useDisplayPreferences } from '@/hooks/useDisplayPreferences'
 import { useLibraryDensityOverride } from '@/hooks/useLibraryDensityOverride'
+import { useStoredState } from '@/hooks/useStoredState'
 import { useScrollReveal } from '@/hooks/useScrollReveal'
 import { PageContainer } from '@/components/layout/PageContainer'
 import { PageHeader } from '@/components/layout/PageHeader'
@@ -183,7 +184,7 @@ function LibraryContent() {
   )
 
   // View mode: 'grid' | 'list', persisted to localStorage
-  const [viewMode, setViewMode] = useState<'grid' | 'list'>(loadViewMode)
+  const [viewMode, setViewMode] = useStoredState<'grid' | 'list'>(loadViewMode, 'grid')
 
   // Collections stay eager because they also populate the normal filter panel.
   const { data: collectionsData } = useCollections()

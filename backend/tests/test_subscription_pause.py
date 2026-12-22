@@ -1,5 +1,6 @@
 """Durable subscription pause (ADR 0030): service, halt handling, durability gates."""
 
+import importlib
 import itertools
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -18,6 +19,9 @@ from services.subscription_pause import (
     resume_due_rate_limited,
     resume_subscription,
 )
+
+# The package attribute ``worker.startup`` is the function, so patch the module object.
+startup_steps = importlib.import_module("worker.startup")
 
 
 class _ctx:
@@ -335,8 +339,8 @@ async def _startup_with_real_sessions(redis, factory, enqueue):
         _startup_patches(redis, MagicMock(), enqueue),
         patch("core.database.AsyncSessionLocal", factory),
         # Postgres-only sweeps (pg_tables); their SQLite failure leaves the shared connection dirty (BE-T25).
-        patch("worker._sweep_orphan_repair_archives", AsyncMock(return_value=0)),
-        patch("worker._settle_orphan_downloading_galleries", AsyncMock(return_value=0)),
+        patch.object(startup_steps, "_sweep_orphan_repair_archives", AsyncMock(return_value=0)),
+        patch.object(startup_steps, "_settle_orphan_downloading_galleries", AsyncMock(return_value=0)),
         patch("worker.import_recovery.requeue_orphaned_imports", AsyncMock(return_value={"requeued": 0})),
     ):
         await startup({"redis": redis, "worker": worker})

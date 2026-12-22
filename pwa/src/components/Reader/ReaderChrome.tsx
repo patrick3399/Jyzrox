@@ -206,11 +206,13 @@ export function HelpOverlay({ readingDirection, viewMode, onDismiss }: HelpOverl
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      // Capture phase: the Reader's shortcuts are on `window` too, and
+      // stopPropagation() from a sibling listener would not keep them from running.
+      e.stopImmediatePropagation()
       onDismiss()
-      e.stopPropagation()
     }
-    window.addEventListener('keydown', handler, { once: true })
-    return () => window.removeEventListener('keydown', handler)
+    window.addEventListener('keydown', handler, { capture: true, once: true })
+    return () => window.removeEventListener('keydown', handler, { capture: true })
   }, [onDismiss])
 
   return (

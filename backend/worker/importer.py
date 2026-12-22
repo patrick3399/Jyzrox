@@ -4,7 +4,6 @@ import asyncio
 import json
 import os
 import re
-from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -15,15 +14,23 @@ from sqlalchemy.sql import select
 import core.queue
 from core.database import AsyncSessionLocal
 from core.social_order import reorder_social_gallery_images
-from db.models import ExcludedBlob, Gallery, Image, ImportConflict
+from db.models import Gallery, Image, ImportConflict
 from services.cas import (
     create_library_symlink,
-    increment_ref_count,
     store_blob,
     thumb_dir,
     thumbnails_complete_at,
 )
 from services.gallery_categories import resolve_category
+from services.gallery_ingest import (
+    count_pages,
+    excluded_hashes,
+    insert_images,
+    metadata_conflict_set,
+    record_locked_title_source,
+    subscription_artist_id,
+    terminal_status,
+)
 from services.import_paths import internal_data_dirs, resolve_import_dir
 from services.library_sidecar import sidecar_payload_from_gallery, write_gallery_sidecar
 from services.link_sync import SETTLE_NS, LinkSyncResult, sync_link_gallery
@@ -39,26 +46,12 @@ from worker.constants import (
     logger,
 )
 from worker.helpers import _sha256, _validate_image_magic
-from worker.progressive import lock_aware_title_set, record_locked_title_source
 
 _NATURAL_SORT_RE = re.compile(r"(\d+)")
 
 # About 10 seconds of waiting, which holds an ingest slot. A folder this is not
 # enough for stays `failed` until the next scan imports it again.
 _LINK_IMPORT_ATTEMPTS = 6
-
-
-def _subscription_artist_id(source: str, source_id: str, artist_id: str | None, source_url: str | None) -> str | None:
-    if artist_id:
-        return artist_id
-    # Only an account URL makes the gallery its own artist (ADR 0016); any
-    # other gallery without metadata artist has none, not its own id.
-    if source_url and source and source_id:
-        from plugins.builtin.gallery_dl._identity import is_account_url
-
-        if is_account_url(source_url):
-            return f"{source}:{source_id}"
-    return None
 
 
 def _natural_sort_key(path: Path) -> tuple[tuple[int, str | int], ...]:
@@ -204,7 +197,7 @@ async def import_job(
                 "download_status": "importing",
                 "metadata_updated_at": func.now(),
                 "tags_array": import_data.tags,
-                "artist_id": _subscription_artist_id(
+                "artist_id": subscription_artist_id(
                     import_data.source, import_data.source_id, import_data.artist_id, source_url
                 ),
                 "created_by_user_id": user_id,
@@ -217,7 +210,7 @@ async def import_job(
             gallery_values["download_status"] = "importing"
             gallery_values["created_by_user_id"] = user_id
             gallery_values["source_url"] = source_url
-            gallery_values["artist_id"] = _subscription_artist_id(
+            gallery_values["artist_id"] = subscription_artist_id(
                 gallery_values["source"],
                 gallery_values["source_id"],
                 gallery_values["artist_id"],
@@ -229,14 +222,14 @@ async def import_job(
             .on_conflict_do_update(
                 index_elements=["source", "source_id"],
                 set_={
-                    "title": lock_aware_title_set(pg_insert(Gallery).excluded),
-                    "tags_array": pg_insert(Gallery).excluded.tags_array,
-                    "download_status": "importing",
+                    **metadata_conflict_set(
+                        pg_insert(Gallery).excluded,
+                        include_title_tags=True,
+                        download_status="importing",
+                        first_source_url_wins=False,
+                    ),
                     "metadata_updated_at": func.now(),
                     "pages": Gallery.pages,
-                    # NULL (no artist in metadata) keeps the stored value (BR-007).
-                    "artist_id": func.coalesce(pg_insert(Gallery).excluded.artist_id, Gallery.artist_id),
-                    "source_url": pg_insert(Gallery).excluded.source_url,
                 },
                 where=Gallery.deleted_at.is_(None),
             )
@@ -258,13 +251,7 @@ async def import_job(
 
         await record_locked_title_source(session, gallery_id, gallery_values.get("title"))
 
-        # Load excluded blob hashes for this gallery
-        excluded_rows = (
-            (await session.execute(select(ExcludedBlob.blob_sha256).where(ExcludedBlob.gallery_id == gallery_id)))
-            .scalars()
-            .all()
-        )
-        excluded_set: set[str] = set(excluded_rows)
+        excluded_set = await excluded_hashes(session, gallery_id)
 
         # Compute hashes with bounded concurrency to avoid thread pool exhaustion
         _hash_sem = asyncio.Semaphore(10)
@@ -328,35 +315,14 @@ async def import_job(
                 zip(allowed_pairs, library_names, strict=True), start=1
             )
         ]
-        inserted_rows = []
-        if image_values:
-            img_stmt = (
-                pg_insert(Image).values(image_values).on_conflict_do_nothing().returning(Image.id, Image.blob_sha256)
-            )
-            result = await session.execute(img_stmt)
-            inserted_rows = result.all()
+        await insert_images(session, image_values)
 
-            if inserted_rows:
-                # Only increment ref_count for blobs that got a new Image row.
-                sha_counts = Counter(row.blob_sha256 for row in inserted_rows)
-                for sha, count in sha_counts.items():
-                    await increment_ref_count(sha, session, count)
-
-        actual_pages = (
-            await session.execute(
-                select(func.count(Image.id)).where(Image.gallery_id == gallery_id, Image.visibility == "active")
-            )
-        ).scalar_one()
-        if hash_failures and not allowed_pairs:
-            terminal_status = "failed"
-        elif hash_failures:
-            terminal_status = "partial"
-        else:
-            terminal_status = "complete"
+        actual_pages = await count_pages(session, gallery_id)
+        status = terminal_status(failed=len(hash_failures), succeeded=len(allowed_pairs))
         gallery = await session.get(Gallery, gallery_id)
         if gallery:
             gallery.pages = actual_pages
-            gallery.download_status = terminal_status
+            gallery.download_status = status
 
         # Upsert tags + gallery_tags
         await upsert_metadata_gallery_tags(session, gallery_id, tags)
@@ -435,7 +401,7 @@ async def import_job(
     )
 
     return {
-        "status": "done" if terminal_status == "complete" else terminal_status,
+        "status": "done" if status == "complete" else status,
         "gallery_id": gallery_id,
         "pages": actual_pages,
         "import_failures": hash_failures,
@@ -604,7 +570,7 @@ async def local_import_job(ctx: dict, source_dir: str, mode: str, gallery_id: in
     processed = 0  # actual new Image rows inserted (used for gallery.pages)
     attempted = 0  # files attempted regardless of conflict (used for progress display)
     import_failures: list[dict[str, str]] = []
-    terminal_status = "failed"
+    status = "failed"
     final_pages = 0
     existing_missing_thumb = False
     sidecar_payload = None
@@ -627,12 +593,7 @@ async def local_import_job(ctx: dict, source_dir: str, mode: str, gallery_id: in
 
     # Load excluded blob hashes for this gallery before processing files
     async with AsyncSessionLocal() as _excl_session:
-        excluded_rows = (
-            (await _excl_session.execute(select(ExcludedBlob.blob_sha256).where(ExcludedBlob.gallery_id == gallery_id)))
-            .scalars()
-            .all()
-        )
-    excluded_set: set[str] = set(excluded_rows)
+        excluded_set = await excluded_hashes(_excl_session, gallery_id)
 
     try:
         async with AsyncSessionLocal() as session:
@@ -688,24 +649,20 @@ async def local_import_job(ctx: dict, source_dir: str, mode: str, gallery_id: in
                 # Flush blob upsert before inserting image (FK constraint)
                 await session.flush()
 
-                stmt = (
-                    pg_insert(Image)
-                    .values(
-                        gallery_id=gallery_id,
-                        page_num=max_page + 1,
-                        filename=f.name,
-                        blob_sha256=sha256,
-                        added_at=datetime.now(UTC),
-                    )
-                    .on_conflict_do_nothing()
-                    .returning(Image.id)
+                inserted = await insert_images(
+                    session,
+                    [
+                        {
+                            "gallery_id": gallery_id,
+                            "page_num": max_page + 1,
+                            "filename": f.name,
+                            "blob_sha256": sha256,
+                            "added_at": datetime.now(UTC),
+                        }
+                    ],
                 )
-                result = await session.execute(stmt)
-                inserted = result.scalar_one_or_none()
 
-                if inserted is not None:
-                    # New Image row created — increment blob ref_count.
-                    await increment_ref_count(sha256, session)
+                if inserted:
                     await create_library_symlink(gallery_source, gallery_source_id, f.name, blob)
                     processed += 1
                     max_page += 1
@@ -725,18 +682,10 @@ async def local_import_job(ctx: dict, source_dir: str, mode: str, gallery_id: in
             # Update gallery page count and status
             gallery = await session.get(Gallery, gallery_id)
             if gallery:
-                image_count = (
-                    await session.execute(select(func.count(Image.id)).where(Image.gallery_id == gallery_id))
-                ).scalar_one()
-                final_pages = image_count
-                gallery.pages = image_count
-                if import_failures and attempted == len(import_failures):
-                    terminal_status = "failed"
-                elif import_failures:
-                    terminal_status = "partial"
-                else:
-                    terminal_status = "complete"
-                gallery.download_status = terminal_status
+                final_pages = await count_pages(session, gallery_id)
+                gallery.pages = final_pages
+                status = terminal_status(failed=len(import_failures), succeeded=attempted - len(import_failures))
+                gallery.download_status = status
                 gallery.metadata_updated_at = func.now()
                 # Capture before commit: attributes expire on commit
                 sidecar_payload = sidecar_payload_from_gallery(gallery)
@@ -759,7 +708,7 @@ async def local_import_job(ctx: dict, source_dir: str, mode: str, gallery_id: in
                 existing_count = (
                     await status_session.execute(select(func.count(Image.id)).where(Image.gallery_id == gallery_id))
                 ).scalar_one()
-                gallery.pages = existing_count
+                gallery.pages = await count_pages(status_session, gallery_id)
                 gallery.download_status = "partial" if existing_count else "failed"
                 gallery.metadata_updated_at = func.now()
                 await status_session.commit()
@@ -779,7 +728,7 @@ async def local_import_job(ctx: dict, source_dir: str, mode: str, gallery_id: in
             {
                 "processed": processed,
                 "total": total,
-                "status": "done" if terminal_status == "complete" else terminal_status,
+                "status": "done" if status == "complete" else status,
                 "import_failures": import_failures[:10],
             }
         ),
@@ -810,7 +759,7 @@ async def local_import_job(ctx: dict, source_dir: str, mode: str, gallery_id: in
     )
 
     return {
-        "status": "done" if terminal_status == "complete" else terminal_status,
+        "status": "done" if status == "complete" else status,
         "processed": processed,
         "import_failures": import_failures,
     }

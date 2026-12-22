@@ -20,6 +20,13 @@ _MASK = "***"
 _KEYWORD_SECRET = re.compile(r"(?i)\b(password|passwd)=([^,)\s&;]+)")
 # ``scheme://user:secret@host`` — the user part may be empty (``redis://:secret@host``).
 _URL_USERINFO_SECRET = re.compile(r"(\b[a-z][a-z0-9+.\-]*://[^:/@\s]*:)([^@\s/]+)(@)", re.IGNORECASE)
+# Capability URL segments (BR-006): share tokens, and session tokens beyond the listed prefix.
+_SHARE_TOKEN = re.compile(r"(gallery-management/shares/)(?!\{)[^/?#\s\"']+")
+_SESSION_TOKEN = re.compile(r"(auth/sessions/[^/?#\s\"'{}]{8})[^/?#\s\"']+")
+
+
+def mask_path_secrets(text: str) -> str:
+    return _SESSION_TOKEN.sub(r"\1", _SHARE_TOKEN.sub(rf"\1{_MASK}", text))
 
 
 def redact_secrets(text: str) -> str:

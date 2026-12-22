@@ -207,6 +207,7 @@ async def emit_safe(
     actor_user_id: int | None = None,
     resource_type: str | None = None,
     resource_id: int | str | None = None,
+    persist: bool = True,
     **data: Any,
 ) -> None:
     """Fire-and-forget emit — swallows all errors so callers are never interrupted."""
@@ -216,6 +217,7 @@ async def emit_safe(
             actor_user_id=actor_user_id,
             resource_type=resource_type,
             resource_id=resource_id,
+            persist=persist,
             **data,
         )
     except Exception:

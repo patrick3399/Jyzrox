@@ -109,3 +109,30 @@ def test_no_compose_command_contains_a_folded_comment():
         if isinstance(cmd, str) and any(t.startswith("#") for t in shlex.split(cmd)):
             offenders.append(name)
     assert offenders == []
+
+
+def test_telemetry_valkey_is_ram_only_and_may_evict():
+    svc = _compose()["services"]["telemetry"]
+    cmd = svc["command"]
+    assert svc["image"] == "valkey/valkey:9-alpine"
+    assert cmd.split()[0] == "valkey-server"
+    assert '--save ""' in cmd and "--appendonly no" in cmd
+    assert "--maxmemory-policy allkeys-lru" in cmd
+    assert "volumes" not in svc
+    assert svc["networks"] == ["backend"]
+    assert "ports" not in svc
+
+
+def test_backend_services_get_telemetry_url_but_do_not_depend_on_it():
+    data = _compose()
+    assert data["x-backend-env"]["TELEMETRY_URL"] == "redis://:${REDIS_PASSWORD}@telemetry:6379/0"
+    for name in ("api", "worker"):
+        assert data["services"][name]["environment"]["TELEMETRY_URL"] == data["x-backend-env"]["TELEMETRY_URL"]
+        assert "telemetry" not in (data["services"][name].get("depends_on") or {})
+
+
+def test_log_stdout_level_is_passed_through_to_backend_services():
+    """Empty means "use the default", so an unset variable must not force a level."""
+    data = _compose()
+    for name in ("api", "worker"):
+        assert data["services"][name]["environment"]["LOG_STDOUT_LEVEL"] == "${LOG_STDOUT_LEVEL:-}"

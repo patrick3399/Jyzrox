@@ -1161,7 +1161,6 @@ async def client(db_session, db_session_factory, mock_redis):
         patch("routers.system_cache.get_redis", return_value=mock_redis),
         patch("routers.system_ops.get_redis", return_value=mock_redis),
         patch("routers.scheduled_tasks.get_redis", return_value=mock_redis),
-        patch("routers.logs.get_redis", return_value=mock_redis),
         patch("core.site_config.AsyncSessionLocal", db_session_factory),
         patch("core.site_config.get_redis", return_value=mock_redis),
     ]
@@ -1436,7 +1435,6 @@ def make_client(db_session, db_session_factory, mock_redis):
             patch("routers.settings_rate_limits.get_redis", return_value=mock_redis),
             patch("routers.settings_recovery.get_redis", return_value=mock_redis),
             patch("services.settings_store.get_redis", return_value=mock_redis),
-            patch("routers.logs.get_redis", return_value=mock_redis),
             patch("core.site_config.AsyncSessionLocal", db_session_factory),
             patch("core.site_config.get_redis", return_value=mock_redis),
         ]

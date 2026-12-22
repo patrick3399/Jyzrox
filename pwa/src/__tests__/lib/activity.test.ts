@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import { groupActivity, activityTitle, KNOWN_ACTIVITY_ACTIONS } from '@/lib/activity'
+import {
+  groupActivity,
+  activityTitle,
+  KNOWN_ACTIVITY_ACTIONS,
+  visibleOutcome,
+} from '@/lib/activity'
 import en from '@/lib/i18n/en'
 import zhTW from '@/lib/i18n/zh-TW'
 import zhCN from '@/lib/i18n/zh-CN'
@@ -122,5 +127,16 @@ describe('activity action titles', () => {
 
   it('knows every recorded action', () => {
     expect(RECORDED_ACTIONS.filter((a) => !KNOWN_ACTIVITY_ACTIONS.has(a))).toEqual([])
+  })
+})
+
+describe('visibleOutcome', () => {
+  const item = (action: string, outcome: 'ok' | 'failed') =>
+    ({ action, outcome }) as Parameters<typeof visibleOutcome>[0]
+
+  it('hides the badge on a system row unless it failed', () => {
+    expect(visibleOutcome(item('system.memory_high', 'ok'))).toBeNull()
+    expect(visibleOutcome(item('system.gdl_upgrade_failed', 'failed'))).toBe('failed')
+    expect(visibleOutcome(item('download.completed', 'ok'))).toBe('ok')
   })
 })

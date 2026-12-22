@@ -18,6 +18,7 @@ import { useIllustActions } from '@/hooks/useIllustActions'
 import { usePixivBrowseSession } from '@/hooks/usePixivBrowseSession'
 import { useProfile } from '@/hooks/useProfile'
 import { usePullToRefresh } from '@/hooks/usePullToRefresh'
+import { useStoredState } from '@/hooks/useStoredState'
 import { api } from '@/lib/api'
 import { decideAnchorRestore, type BrowseAnchor } from '@/lib/browse/anchor'
 import { commitBrowseUrl } from '@/lib/browse/browseHistory'
@@ -65,6 +66,14 @@ const RANKING_CONTENT = [
 
 type Tab = 'feed' | 'following' | 'ranking' | 'bookmarks'
 type ViewMode = 'grid' | 'list'
+
+function loadViewMode(): ViewMode {
+  try {
+    return window.localStorage.getItem('pixiv_view_mode') === 'list' ? 'list' : 'grid'
+  } catch {
+    return 'grid'
+  }
+}
 
 function pixivItemKey(item: PixivBrowseItem): string {
   switch (item.kind) {
@@ -382,14 +391,7 @@ function PixivPageInner() {
   const [bookmarksRestrict, setBookmarksRestrict] = useState<'public' | 'private'>(
     initialIdentity.surface === 'bookmarks' ? initialIdentity.restrict : 'public',
   )
-  const [viewMode, setViewMode] = useState<ViewMode>(() => {
-    if (typeof window === 'undefined') return 'grid'
-    try {
-      return window.localStorage.getItem('pixiv_view_mode') === 'list' ? 'list' : 'grid'
-    } catch {
-      return 'grid'
-    }
-  })
+  const [viewMode, setViewMode] = useStoredState<ViewMode>(loadViewMode, 'grid')
 
   useEffect(() => {
     const incoming = parsePixivIdentity(new URLSearchParams(searchString), searchBackend)

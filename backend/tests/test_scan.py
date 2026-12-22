@@ -68,6 +68,7 @@ def _make_image(
     img.filename = f"page_{page_num:03d}.jpg"
     img.blob_sha256 = blob.sha256 if blob else None
     img.blob = blob
+    img.visibility = "active"
     return img
 
 

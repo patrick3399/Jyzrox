@@ -5,6 +5,7 @@ import json
 import re
 import time
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlparse
@@ -14,9 +15,21 @@ from core.events import EventType, emit_safe
 from services.credential import get_credential
 from services.download_admission import DownloadAdmission, admission_key_for
 from services.download_mode import REPAIR, effective_mode
-from services.download_stop import claim_stop_finish, read_stop_intent, run_started_at
+from services.download_stop import claim_stop_finish, read_stop_intent
 from services.subscription_pause import halt_subscription_for_job
 from worker.constants import _IMAGE_EXTS, _MEDIA_EXTS, DISK_LOW_KEY, logger
+from worker.download_outcome import (
+    Outcome,
+    _import_outcome,
+    _postprocess_failure_status,  # noqa: F401 - imported from here by tests
+    _run_fetched_count,
+    cancelled_outcome,
+    decide_verdict,
+    failed_outcome,
+    postprocess_failure_outcome,
+)
+from worker.download_prepare import JobState, build_plugin_options, load_job_state
+from worker.download_progress import build_final_progress, is_already_saved, make_progress_callback
 from worker.helpers import (
     _set_job_progress,
     _set_job_status,
@@ -29,38 +42,6 @@ from worker.helpers import (
 _STAGING_TEMP_SUFFIXES = (".part", ".ytdl", ".tmp")
 # yt-dlp intermediates: `name.temp.mp4` and per-format fragments `name.f137.mp4`.
 _STAGING_YTDLP_FRAGMENT_RE = re.compile(r"\.f\d+\.")
-
-
-def _postprocess_failure_status(downloaded: int) -> str:
-    """Never report a post-processing failure as a completed download."""
-    return "partial" if downloaded > 0 else "failed"
-
-
-def _run_fetched_count(result) -> int:
-    """Pages whose bytes this run actually obtained.
-
-    `result.downloaded` counts what the gallery holds once the run ends. Under
-    incremental repair that includes pages skipped without a fetch, so a run
-    stopped at the 509 wall before obtaining anything still reports a large
-    `downloaded`. Demoting a failure to a partial success on that basis records
-    a run that accomplished nothing as one that gained content. Only plugins
-    that draw the distinction set `fetched`; the rest fall back unchanged.
-    """
-    fetched = getattr(result, "fetched", None)
-    if type(fetched) is not int:
-        return getattr(result, "downloaded", 0)
-    return fetched
-
-
-def _import_outcome(importer) -> tuple[tuple[dict[str, str], ...], int]:
-    """Read the public progressive-import outcome without trusting loose mocks."""
-    failures = getattr(importer, "import_failures", ())
-    success_count = getattr(importer, "import_success_count", 0)
-    if not isinstance(failures, tuple):
-        failures = ()
-    if type(success_count) is not int:
-        success_count = 0
-    return failures, success_count
 
 
 async def _link_already_saved_gallery(db_job_id: str | None, url: str, source_id: str) -> dict | None:
@@ -732,28 +713,56 @@ async def download_job(
             await _wake_next_admission(admission_key)
 
 
-async def _run_download_job(
+async def _end_job(db_job_id: str | None, outcome: Outcome, importer=None) -> dict:
+    """The terminal write of a run: importer release, job status, subscription result.
+
+    Every ending of ``_run_download_job`` goes through here except two that
+    own their write: a user stop (``_finish_stopped``, which claims the job by a
+    conditional UPDATE) and a subscription halt (``halt_subscription_for_job``).
+    """
+    if outcome.release == "cleanup":
+        await importer.cleanup()
+    elif outcome.release == "abort":
+        await importer.abort()
+    error_args = () if outcome.error is None else (outcome.error,)
+    written = await _set_job_status(db_job_id, outcome.status, *error_args)
+    if not written and outcome.status != "cancelled" and await _is_job_cancelled_in_db(db_job_id):
+        # A cancel landed after the last guard. It keeps the job; what was already
+        # ingested stays, because its archive rows are linked and a rollback would
+        # leave pages that no later run fetches again.
+        if outcome.subscription:
+            await _set_subscription_result(db_job_id, "cancelled")
+        return {"status": "cancelled"}
+    if outcome.subscription:
+        kwargs = {} if outcome.advance_success is None else {"advance_success": outcome.advance_success}
+        await _set_subscription_result(db_job_id, outcome.status, *error_args, **kwargs)
+    return outcome.response
+
+
+async def _fail_before_start(db_job_id: str | None, err: str) -> dict:
+    """End a job that a gate refused to start; the subscription is left as it was."""
+    logger.error("[download] %s", err)
+    return await _end_job(db_job_id, failed_outcome(err, release=None, subscription=False))
+
+
+@dataclass(frozen=True)
+class _PreparedRun:
+    credentials: dict | str | None
+    credential_accounts: dict[str, str]
+    persona_identity: object | None
+    target_dir: Path
+
+
+async def _prepare_run(
     ctx: dict,
     url: str,
-    source: str = "",
-    options: dict | None = None,
-    db_job_id: str | None = None,
-    total: int | None = None,
-    *,
     plugin,
-    dl_params,
-    admission_token: uuid.UUID | None,
-    persona_id: int | None = None,
-    site_source_id: str | None = None,
-) -> dict:
-    """Download a gallery via the plugin registry — unified progressive import."""
-    logger.info("[download] url=%s", url)
-
-    started_at = datetime.now(UTC)
-
+    db_job_id: str | None,
+    persona_id: int | None,
+    site_source_id: str | None,
+) -> _PreparedRun | dict:
+    """Credentials, output directory and the gates; a dict is the result of a job that may not start."""
     from plugins.registry import plugin_registry
-
-    source_id = plugin.meta.source_id
 
     # ── 2. Load credentials (unified) ───────────────────────────────
     credentials, credential_accounts = await _load_credentials(plugin)
@@ -769,13 +778,10 @@ async def _run_download_job(
                 persona_id, site_source_id, credentials, credential_accounts
             )
         except PersonaUnavailable as exc:
-            err = str(exc)
-            logger.error("[download] %s", err)
-            await _set_job_status(db_job_id, "failed", err)
-            return {"status": "failed", "error": err}
+            return await _fail_before_start(db_job_id, str(exc))
 
     # ── 3. Output directory ─────────────────────────────────────────
-    downloader = plugin_registry.get_downloader(source_id)
+    downloader = plugin_registry.get_downloader(plugin.meta.source_id)
     if downloader:
         target_dir = downloader.resolve_output_dir(url, Path(settings.data_gallery_path), db_job_id)
     else:
@@ -783,16 +789,14 @@ async def _run_download_job(
 
     # ── 4. Credential gate ──────────────────────────────────────────
     if downloader and downloader.requires_credentials() and not credentials:
-        err = f"{plugin.meta.name} credentials not configured. Go to Credentials to set up."
-        logger.error("[download] %s", err)
-        await _set_job_status(db_job_id, "failed", err)
-        return {"status": "failed", "error": err}
+        return await _fail_before_start(
+            db_job_id, f"{plugin.meta.name} credentials not configured. Go to Credentials to set up."
+        )
 
     # ── 4b. Disk space pre-flight ─────────────────────────────────────
     # Fast path: check the Redis flag set by disk_monitor_job (no syscall).
     # Fall back to a direct check if the flag was never set (e.g. first boot).
-    redis = ctx["redis"]
-    disk_low_val = await redis.get(DISK_LOW_KEY)
+    disk_low_val = await ctx["redis"].get(DISK_LOW_KEY)
     if disk_low_val is not None:
         _free = disk_low_val.decode() if isinstance(disk_low_val, bytes) else disk_low_val
         disk_ok, free_gb = False, float(_free)
@@ -800,70 +804,29 @@ async def _run_download_job(
         disk_ok, free_gb = check_disk_space("/data", settings.disk_min_free_gb)
 
     if not disk_ok:
-        err = f"Insufficient disk space: {free_gb:.1f} GB free, {settings.disk_min_free_gb} GB required"
-        logger.error("[download] %s", err)
-        await _set_job_status(db_job_id, "failed", err)
+        response = await _fail_before_start(
+            db_job_id, f"Insufficient disk space: {free_gb:.1f} GB free, {settings.disk_min_free_gb} GB required"
+        )
         await emit_safe(EventType.SYSTEM_DISK_LOW, free_gb=free_gb)
-        return {"status": "failed", "error": err}
+        return response
 
-    _base_progress: dict = {} if total is None else {"total": total}
+    return _PreparedRun(credentials, credential_accounts, persona_identity, target_dir)
 
-    # ── 6. Progressive Importer (ALL sources) ───────────────────────
-    import_user_id = None
-    existing_gallery_id = None
-    row_mode = None
-    row_options = None
-    stop_already_requested = False
-    # Start of an earlier execution of this job (None if it never ran): the
-    # boundary of a stop that lands before this execution starts.
-    previous_run_start = None
-    if db_job_id:
-        from sqlalchemy.sql import select as sa_select
 
-        from core.database import AsyncSessionLocal
-        from db.models import DownloadJob as _DJ
-
-        try:
-            async with asyncio.timeout(2):
-                async with AsyncSessionLocal() as _sess:
-                    _result = await _sess.execute(
-                        sa_select(
-                            _DJ.user_id, _DJ.gallery_id, _DJ.mode, _DJ.options, _DJ.stop_requested_at, _DJ.progress
-                        ).where(_DJ.id == db_job_id)
-                    )
-                    _row = _result.one_or_none()
-                    if _row:
-                        import_user_id = _row.user_id
-                        existing_gallery_id = _row.gallery_id
-                        row_mode = _row.mode
-                        row_options = _row.options
-                        # A stop requested while the job waited for its slot: it never starts.
-                        stop_already_requested = isinstance(_row.stop_requested_at, datetime)
-                        previous_run_start = run_started_at(_row.progress if isinstance(_row.progress, dict) else None)
-        except Exception as exc:
-            # Admission already verified the durable row. Keep this lookup
-            # defensive for isolated unit execution and transient read errors.
-            # (A stop missed here is still caught by the Redis flag the plugin polls.)
-            logger.warning("[download] could not load persisted gallery attachment: %s", exc)
-
-    # The mode was decided when the job was enqueued; rows from before the column
-    # existed are mapped from their options (services/download_mode.py).
-    mode_options = row_options if isinstance(row_options, dict) else options
-    mode = effective_mode(row_mode if isinstance(row_mode, str) else None, mode_options)
-
+async def _build_importer(db_job_id: str | None, url: str, plugin, state: JobState):
+    """The progressive importer of this run, attached to the job's gallery if it has one."""
     from worker.progressive import ProgressiveImporter
 
     # Use filename-based page numbering for plugins with parallel downloads
-    page_from_filename = plugin.meta.concurrency > 1
     importer = ProgressiveImporter(
         db_job_id,
-        import_user_id,
-        page_num_from_filename=page_from_filename,
+        state.import_user_id,
+        page_num_from_filename=plugin.meta.concurrency > 1,
         # Only a repair may bring purged images back.
-        include_excluded=bool((mode_options or {}).get("include_excluded")) and mode == REPAIR,
+        include_excluded=bool((state.mode_options or {}).get("include_excluded")) and state.mode == REPAIR,
     )
     importer.source_url = url
-    if mode == REPAIR and source_id == "gallery_dl" and db_job_id:
+    if state.mode == REPAIR and plugin.meta.source_id == "gallery_dl" and db_job_id:
         # The repair reads and writes a per-job shadow of the real archive table;
         # the importer merges it back when the run is kept (source.py creates it).
         try:
@@ -872,151 +835,43 @@ async def _run_download_job(
             importer.repair_archive = repair_archive_tables(url, db_job_id)
         except Exception as exc:
             logger.warning("[download] could not resolve repair archive tables for %s: %s", url, exc)
-    if isinstance(existing_gallery_id, int):
-        attached = await importer.attach_existing_gallery(existing_gallery_id)
+    if isinstance(state.existing_gallery_id, int):
+        attached = await importer.attach_existing_gallery(state.existing_gallery_id)
         if not attached:
             logger.warning(
                 "[download] persisted gallery_id=%s no longer exists; resolving gallery identity again",
-                existing_gallery_id,
+                state.existing_gallery_id,
             )
+    return importer
 
-    # ── 7. Pre-download metadata (native plugins) ──────────────────
-    if hasattr(plugin, "resolve_metadata") and not stop_already_requested:
-        try:
-            import_data = await plugin.resolve_metadata(url, credentials)
-            if import_data:
-                await importer.ensure_gallery_from_import_data(import_data)
-                await _set_job_progress(
-                    db_job_id,
-                    {
-                        **_base_progress,
-                        "title": importer.title,
-                        "gallery_id": importer.gallery_id,
-                        "status_text": f"Downloading: {importer.title}",
-                    },
-                )
-        except Exception as exc:
-            logger.warning("[download] resolve_metadata failed (non-fatal): %s", exc)
 
-    # ── 8. Progress callback ────────────────────────────────────────
-    # Mutable container so the closure can observe updates made after acquire.
-    timing_ctx: dict = {"semaphore_wait_ms": 0}
-    diagnostic_ctx: dict = {}
+async def _publish_gallery(db_job_id: str | None, importer, base_progress: dict) -> None:
+    await _set_job_progress(
+        db_job_id,
+        {
+            **base_progress,
+            "title": importer.title,
+            "gallery_id": importer.gallery_id,
+            "status_text": f"Downloading: {importer.title}",
+        },
+    )
 
-    def _build_status_text(
-        downloaded: int,
-        total_pages: int,
-        gdl_state: str,
-        current_file: str | None,
-        skipped: int,
-        gdl_state_seconds: float | None,
-    ) -> str:
-        if gdl_state == "sleeping" and gdl_state_seconds:
-            return f"Rate-limit cooldown: {gdl_state_seconds:.0f}s"
-        if gdl_state == "rate_limited":
-            cd = f" ({gdl_state_seconds:.0f}s)" if gdl_state_seconds else ""
-            return f"Hit rate limit (429), waiting{cd}..."
-        if gdl_state == "retrying":
-            return "Server error — gallery-dl retrying..."
-        if gdl_state == "paused":
-            return "Paused"
-        if gdl_state == "cancelled":
-            return "Cancelling..."
-        if current_file:
-            tail = f" ({downloaded}/{total_pages})" if total_pages > 0 else f" ({downloaded})"
-            return f"Downloading {current_file}{tail}"
-        if skipped > 0 and downloaded == 0:
-            # Re-download / subscription-up-to-date case: gallery-dl is hitting the archive.
-            # Old images deleted by the user but archive entry still present also lands here.
-            return f"Checking archive ({skipped} already saved)"
-        if total_pages > 0:
-            return f"Downloading... ({downloaded}/{total_pages})"
-        return "Downloading..."
 
-    async def on_progress(downloaded: int, total_pages: int) -> None:
-        elapsed = (datetime.now(UTC) - started_at).total_seconds()
-        speed = round(downloaded / elapsed, 3) if elapsed > 0 else 0
-        gdl_state = diagnostic_ctx.get("gdl_state", "downloading")
-        current_file = diagnostic_ctx.get("current_file")
-        current_file_page = diagnostic_ctx.get("current_file_page")
-        skipped = diagnostic_ctx.get("skipped", 0)
-        gdl_state_seconds = diagnostic_ctx.get("gdl_state_seconds")
-        recent_log = diagnostic_ctx.get("recent_log") or []
-        progress: dict = {
-            **_base_progress,
-            **({"total": total_pages} if total_pages > 0 else {}),
-            "downloaded": downloaded,
-            "skipped": skipped,
-            "started_at": started_at.isoformat(),
-            "last_update_at": datetime.now(UTC).isoformat(),
-            "speed": speed,
-            "status_text": _build_status_text(
-                downloaded, total_pages, gdl_state, current_file, skipped, gdl_state_seconds
-            ),
-            "gdl_state": gdl_state,
-        }
-        if current_file:
-            progress["current_file"] = current_file
-        if current_file_page is not None:
-            progress["current_file_page"] = current_file_page
-        if gdl_state_seconds is not None:
-            progress["gdl_state_seconds"] = gdl_state_seconds
-        if recent_log:
-            progress["recent_log"] = list(recent_log)
-        if diagnostic_ctx.get("source_summary"):
-            progress["source_summary"] = dict(diagnostic_ctx["source_summary"])
-        # Progressive importer skip counters (different from gallery-dl's
-        # archive skips — these fire post-download for excluded/duplicate/invalid).
-        importer_skip = {
-            "duplicate": importer.skipped_duplicate_count,
-            "excluded": importer.skipped_excluded_count,
-            "invalid": importer.skipped_invalid_count,
-        }
-        if any(importer_skip.values()):
-            progress["import_skipped"] = importer_skip
-        if importer.title:
-            progress["title"] = importer.title
-        if importer.gallery_id:
-            progress["gallery_id"] = importer.gallery_id
-        timing = {
-            "semaphore_wait_ms": timing_ctx.get("semaphore_wait_ms", 0),
-            "total_pause_ms": timing_ctx.get("total_pause_ms", 0),
-            "avg_page_ms": round(elapsed * 1000 / downloaded) if downloaded > 0 else 0,
-            "last_page_ms": timing_ctx.get("last_page_ms", 0),
-            "idle_ms": timing_ctx.get("idle_ms", 0),
-            "idle_timeout_ms": dl_params.inactivity_timeout * 1000,
-            "started_at": started_at.isoformat(),
-            "elapsed_ms": round(elapsed * 1000),
-        }
-        progress["timing"] = timing
-        await _set_job_progress(db_job_id, progress)
+async def _resolve_metadata(
+    plugin, url: str, credentials, importer, db_job_id: str | None, base_progress: dict
+) -> None:
+    """Pre-download metadata (native plugins): create the gallery before the first file."""
+    try:
+        import_data = await plugin.resolve_metadata(url, credentials)
+        if import_data:
+            await importer.ensure_gallery_from_import_data(import_data)
+            await _publish_gallery(db_job_id, importer, base_progress)
+    except Exception as exc:
+        logger.warning("[download] resolve_metadata failed (non-fatal): %s", exc)
 
-    # ── 9. Cancel / Pause / PID callbacks ───────────────────────────
-    cancel_key = f"download:cancel:{db_job_id}" if db_job_id else None
 
-    async def cancel_check() -> bool:
-        if not cancel_key:
-            return False
-        try:
-            val = await redis.get(cancel_key)
-            return val is not None
-        except Exception:
-            return False
-
-    pid_key = f"download:pid:{db_job_id}" if db_job_id else None
-
-    async def pid_callback(pid: int) -> None:
-        if pid_key:
-            try:
-                await redis.set(pid_key, pid, ex=3600)
-            except Exception as exc:
-                logger.warning("[download] failed to store PID in Redis: %s", exc)
-
-    pause_key = f"download:pause:{db_job_id}" if db_job_id else None
-
-    pause_check = make_pause_check(redis, pause_key)
-
-    # ── 10. Unified on_file callback (ALL sources) ──────────────────
+def _make_on_file(importer, plugin, url: str, target_dir: Path, db_job_id: str | None, base_progress: dict):
+    """Unified on_file callback (ALL sources): the first file creates the gallery."""
     _gallery_create_lock = asyncio.Lock()
 
     async def on_file(file_path: Path, sha256: str | None = None):
@@ -1052,51 +907,54 @@ async def _run_download_job(
                             logger.warning("[download] failed to create gallery from URL: %s", exc)
                             return
                     if importer.gallery_id:
-                        await _set_job_progress(
-                            db_job_id,
-                            {
-                                **_base_progress,
-                                "title": importer.title,
-                                "gallery_id": importer.gallery_id,
-                                "status_text": f"Downloading: {importer.title}",
-                            },
-                        )
+                        await _publish_gallery(db_job_id, importer, base_progress)
         await importer.import_file(file_path, sha256=sha256)
 
-    async def _stop_and_keep(run_result, *, before_start: bool = False) -> dict:
-        return await _finish_stopped(
-            importer=importer,
-            target_dir=target_dir,
-            url=url,
-            plugin=plugin,
-            on_file=on_file,
-            db_job_id=db_job_id,
-            mode=mode,
-            started_at=started_at,
-            # A stop before this execution started keeps an earlier run's start,
-            # or none at all for a job that never ran (the boundary stays put).
-            boundary=previous_run_start if before_start else started_at,
-            credentials=credentials,
-            credential_accounts=credential_accounts,
-            result=run_result,
-        )
+    return on_file
 
-    # ── 11. Execute download ────────────────────────────────────────
-    # A stop that arrived before the job started: nothing to download, only the
-    # keep path (leftover staging from an earlier attempt, archive rows, boundary).
-    # Ahead of the pause gate, or a paused job would sit there with its stop unserved.
-    if stop_already_requested:
-        logger.info("[download] stop requested before start: %s", db_job_id)
-        return await _stop_and_keep(None, before_start=True)
 
-    # ── Pre-download pause gate (for keep_paused recovery) ─────────
-    if db_job_id:
-        pause_val = await redis.get(f"download:pause:{db_job_id}")
-        if pause_val is not None:
-            await _set_job_status(db_job_id, "paused")
-            logger.info("[download] pre-download pause gate: job %s is paused, skipping", db_job_id)
-            return {"status": "paused"}
+def _make_cancel_check(redis, db_job_id: str | None):
+    cancel_key = f"download:cancel:{db_job_id}" if db_job_id else None
 
+    async def cancel_check() -> bool:
+        if not cancel_key:
+            return False
+        try:
+            val = await redis.get(cancel_key)
+            return val is not None
+        except Exception:
+            return False
+
+    return cancel_check
+
+
+def _make_pid_callback(redis, pid_key: str | None):
+    async def pid_callback(pid: int) -> None:
+        if pid_key:
+            try:
+                await redis.set(pid_key, pid, ex=3600)
+            except Exception as exc:
+                logger.warning("[download] failed to store PID in Redis: %s", exc)
+
+    return pid_callback
+
+
+async def _execute_plugin(
+    *,
+    plugin,
+    url: str,
+    prepared: _PreparedRun,
+    db_job_id: str | None,
+    admission_token: uuid.UUID | None,
+    build_options,
+    callbacks: dict,
+    importer,
+    stop_and_keep,
+    redis,
+    pid_key: str | None,
+) -> tuple[object, dict | None]:
+    """Run the plugin. Returns ``(result, None)``, or ``(None, response)`` when it raised."""
+    credentials = prepared.credentials
     try:
 
         async def _sem_heartbeat() -> bool:
@@ -1108,62 +966,29 @@ async def _run_download_job(
                 logger.warning("[download] admission token lost for %s", db_job_id)
             return alive
 
-        # Inject semaphore heartbeat and config isolation into options
-        opts = dict(options or {})
-        opts["config_id"] = db_job_id
-        opts["sem_heartbeat"] = _sem_heartbeat
-        opts["inactivity_timeout"] = dl_params.inactivity_timeout
-        opts["timing_ctx"] = timing_ctx
-        opts["diagnostic_ctx"] = diagnostic_ctx
-        if persona_identity is not None:
-            opts["persona"] = persona_identity.network_options()
-        opts["job_context"] = (options or {}).get("job_context", "manual")
-        opts["mode"] = mode
-        # last_completed_at travels through SAQ as ISO string (JSON-safe);
-        # source.py expects a datetime, so reify here.
-        _lca_raw = (options or {}).get("last_completed_at")
-        if isinstance(_lca_raw, str):
-            try:
-                opts["last_completed_at"] = datetime.fromisoformat(_lca_raw)
-            except ValueError:
-                logger.warning("[download] invalid last_completed_at isoformat: %r", _lca_raw)
-                opts["last_completed_at"] = None
-        else:
-            opts["last_completed_at"] = _lca_raw
-        # Repairing a partial gallery must not re-fetch what it already holds.
-        # Only meaningful when this run attached to a pre-existing gallery;
-        # plugins that do not address pages by number ignore it.
-        if importer.existing_page_nums:
-            opts["skip_pages"] = importer.existing_page_nums
-
+        opts = build_options(_sem_heartbeat)
         result = await plugin.download(
             url=url,
-            dest_dir=target_dir,
+            dest_dir=prepared.target_dir,
             credentials=credentials,
-            on_progress=on_progress,
-            cancel_check=cancel_check,
-            pid_callback=pid_callback,
-            pause_check=pause_check,
-            on_file=on_file,
             options=opts,
+            **callbacks,
         )
         # N8: cookie writeback (updated cookies → encrypted DB)
         if db_job_id and result.status in ("done", "partial"):
             try:
-                await _writeback_cookies(credentials, db_job_id, credential_accounts)
+                await _writeback_cookies(credentials, db_job_id, prepared.credential_accounts)
             except Exception as exc:
                 logger.warning("[download] cookie writeback failed: %s", exc)
+        return result, None
     except Exception as exc:
         err = f"Download failed: {exc}"
         logger.error("[download] %s", err, exc_info=True)
         # The user stopped the job and the plugin then failed (or was torn down):
         # the stop still wins, and what was fetched is kept.
         if await _stop_intent(db_job_id) == "stop":
-            return await _stop_and_keep(None)
-        await importer.abort()
-        await _set_job_status(db_job_id, "failed", err)
-        await _set_subscription_result(db_job_id, "failed", err)
-        return {"status": "failed", "error": err}
+            return None, await stop_and_keep(None)
+        return None, await _end_job(db_job_id, failed_outcome(err), importer)
     finally:
         if pid_key:
             try:
@@ -1175,30 +1000,23 @@ async def _run_download_job(
         if config_path:
             config_path.unlink(missing_ok=True)
 
-    # Outside the try above: a cooldown failure must not turn a partial result into failed.
-    if persona_identity is not None and result.status in ("failed", "partial"):
-        from services.egress_persona import mark_persona_cooldown, throttle_signal
 
-        signal = throttle_signal(diagnostic_ctx)
-        if signal:
-            await mark_persona_cooldown(persona_identity.persona_id, site_source_id, signal)
-
-    # ── 12. Post-download: stop / cancel guards ─────────────────────
+async def _end_before_postprocessing(
+    result, *, url: str, db_job_id: str | None, importer, cancel_check, stop_and_keep
+) -> dict | None:
+    """Stop / cancel / halt / failure guards on the plugin result; None lets the run be post-processed."""
     # A stop keeps the run whatever the plugin reported: the process was killed
     # (cancelled), or died/timed out at the same moment (failed/partial, A9). A
     # run that finished (`done`) before the stop landed is simply finished (A1).
     if result.status != "done" and await _stop_intent(db_job_id) == "stop":
-        return await _stop_and_keep(result)
+        return await stop_and_keep(result)
 
     if result.status == "cancelled":
         # The Redis flag that ended the process is only a signal: re-read the
         # durable intent before throwing the run away.
         if await _stop_intent(db_job_id) == "stop":
-            return await _stop_and_keep(result)
-        await importer.cleanup()
-        await _set_job_status(db_job_id, "cancelled")
-        await _set_subscription_result(db_job_id, "cancelled")
-        return {"status": "cancelled"}
+            return await stop_and_keep(result)
+        return await _end_job(db_job_id, cancelled_outcome(), importer)
 
     if result.status == "failed" and getattr(result, "halt", None) and db_job_id:
         if await halt_subscription_for_job(db_job_id, result.halt, getattr(result, "retry_after", None)):
@@ -1219,88 +1037,117 @@ async def _run_download_job(
                 result.error,
             )
         else:
-            await importer.abort()
-            err = result.error or "Download failed"
-            await _set_job_status(db_job_id, "failed", err)
-            await _set_subscription_result(db_job_id, "failed", err)
-            return {"status": "failed", "error": err}
+            return await _end_job(db_job_id, failed_outcome(result.error or "Download failed"), importer)
 
     if await cancel_check():
         # The stop flag shares the key with cancel. A stop landing after the plugin
         # finished changes nothing (A1); otherwise it keeps the run.
         intent = await _stop_intent(db_job_id)
         if intent == "stop" and result.status != "done":
-            return await _stop_and_keep(result)
+            return await stop_and_keep(result)
         if intent != "stop":
-            await importer.cleanup()
-            await _set_job_status(db_job_id, "cancelled")
-            await _set_subscription_result(db_job_id, "cancelled")
+            response = await _end_job(db_job_id, cancelled_outcome(), importer)
             logger.info("[download] cancelled (post-download guard): %s", url)
-            return {"status": "cancelled"}
+            return response
 
+    return None
+
+
+async def _drop_corrupt_pages(result, target_dir: Path) -> list[int]:
+    """Image validation; returns the plugin's failed pages plus the removed ones."""
+    corrupt_pages: list[int] = []
+    if target_dir.exists():
+        # Walk + magic check + unlink hit NFS per file: keep them off the loop.
+        for name, page_num in await asyncio.to_thread(_remove_corrupt_images, target_dir):
+            corrupt_pages.append(page_num)
+            logger.warning("[download] corrupt image removed: %s", name)
+
+    return sorted(set(getattr(result, "failed_pages", []) + corrupt_pages))
+
+
+async def _ingest_run(
+    ctx: dict,
+    result,
+    *,
+    url: str,
+    db_job_id: str | None,
+    import_user_id: int | None,
+    importer,
+    target_dir: Path,
+    all_failed: list[int],
+    final_progress: dict,
+) -> None:
+    """Commit the run's files to the library. Raises if they could not be."""
+    if target_dir.exists() and result.downloaded > 0:
+        if importer.gallery_id:
+            gallery_id = await importer.finalize(
+                target_dir, partial=bool(all_failed) or result.status in ("failed", "partial")
+            )
+            logger.info("[download] progressive import finalized: gallery_id=%s", gallery_id)
+            # HR-002: record per-file import failures in the structured
+            # progress payload so a "done" job that silently dropped
+            # files is visible, not just logged.
+            import_failures, import_success_count = _import_outcome(importer)
+            if import_failures:
+                final_progress["import_failures"] = {
+                    "count": len(import_failures),
+                    "success": import_success_count,
+                    "details": list(import_failures[:10]),
+                }
+                await _set_job_progress(db_job_id, final_progress)
+        else:
+            # Safety fallback: no progressive import occurred (should be
+            # rare). Complete it in this orchestration step so the DB job
+            # cannot become "done" before ingest has committed.
+            from worker.importer import import_job
+
+            import_result = await import_job(
+                ctx,
+                path=str(target_dir),
+                db_job_id=db_job_id,
+                user_id=import_user_id,
+                source_url=url,
+            )
+            if import_result.get("status") != "done":
+                raise RuntimeError(import_result.get("error") or "Fallback import failed")
+    elif result.downloaded == 0:
+        logger.info("[download] no new files downloaded (all skipped by archive), skipping import: %s", url)
+
+
+async def _post_process(
+    ctx: dict,
+    result,
+    *,
+    url: str,
+    source_id: str,
+    db_job_id: str | None,
+    import_user_id: int | None,
+    importer,
+    target_dir: Path,
+    started_at: datetime,
+    base_progress: dict,
+    diagnostic_ctx: dict,
+    stop_and_keep,
+) -> dict:
+    """Validate, publish the final progress, finalize the gallery and write the verdict."""
     try:
         # ── 13. Image validation ────────────────────────────────────────
-        corrupt_pages: list[int] = []
-        if target_dir.exists():
-            # Walk + magic check + unlink hit NFS per file: keep them off the loop.
-            for name, page_num in await asyncio.to_thread(_remove_corrupt_images, target_dir):
-                corrupt_pages.append(page_num)
-                logger.warning("[download] corrupt image removed: %s", name)
-
-        all_failed = sorted(set(getattr(result, "failed_pages", []) + corrupt_pages))
+        all_failed = await _drop_corrupt_pages(result, target_dir)
 
         # ── 14. Final progress update ───────────────────────────────────
-        elapsed = (datetime.now(UTC) - started_at).total_seconds()
-        speed = round(result.downloaded / elapsed, 3) if elapsed > 0 else 0
         skipped_total = diagnostic_ctx.get("skipped", 0)
-        if all_failed:
-            final_status_text = f"Partial — {len(all_failed)} pages failed"
-        elif result.downloaded == 0 and skipped_total > 0:
-            # Subscription up-to-date / re-download where everything was already in archive
-            final_status_text = f"Up to date — {skipped_total} already saved"
-        elif skipped_total > 0:
-            # Mixed run: subscription found new items + skipped existing ones
-            final_status_text = f"Complete — {result.downloaded} new, {skipped_total} already saved"
-        else:
-            final_status_text = "Complete"
-        already_saved = result.downloaded == 0 and skipped_total > 0 and not all_failed
         saved_gallery = None
-        if already_saved and not importer.gallery_id:
-            saved_gallery = await _link_already_saved_gallery(db_job_id, url, plugin.meta.source_id)
-        final_progress = {
-            **_base_progress,
-            "total": result.total or result.downloaded,
-            "downloaded": result.downloaded,
-            "skipped": skipped_total,
-            "started_at": started_at.isoformat(),
-            "last_update_at": datetime.now(UTC).isoformat(),
-            "speed": speed,
-            "status_text": final_status_text,
-            "gdl_state": "done",
-        }
-        if diagnostic_ctx.get("source_summary"):
-            final_progress["source_summary"] = dict(diagnostic_ctx["source_summary"])
-        importer_skip = {
-            "duplicate": importer.skipped_duplicate_count,
-            "excluded": importer.skipped_excluded_count,
-            "invalid": importer.skipped_invalid_count,
-        }
-        if any(importer_skip.values()):
-            final_progress["import_skipped"] = importer_skip
-        if importer.title:
-            final_progress["title"] = importer.title
-        if importer.gallery_id:
-            final_progress["gallery_id"] = importer.gallery_id
-        if already_saved:
-            # Nothing new was fetched: tell the UI this run only confirmed what
-            # is already stored, instead of leaving it to guess from counters.
-            final_progress["outcome"] = "already_saved"
-            if saved_gallery:
-                final_progress["gallery_id"] = saved_gallery["gallery_id"]
-                final_progress["title"] = saved_gallery["title"]
-                final_progress["existing_pages"] = saved_gallery["pages"]
-        if all_failed:
-            final_progress["failed_pages"] = all_failed
+        if is_already_saved(result.downloaded, skipped_total, all_failed) and not importer.gallery_id:
+            saved_gallery = await _link_already_saved_gallery(db_job_id, url, source_id)
+        final_progress = build_final_progress(
+            result,
+            importer=importer,
+            base_progress=base_progress,
+            started_at=started_at,
+            diagnostic_ctx=diagnostic_ctx,
+            all_failed=all_failed,
+            saved_gallery=saved_gallery,
+        )
         await _set_job_progress(db_job_id, final_progress)
 
         # ── 15. Finalize ────────────────────────────────────────────────
@@ -1310,113 +1157,221 @@ async def _run_download_job(
         # after the earlier post-download guards already passed (HR-005).
         if await _is_job_cancelled_in_db(db_job_id):
             if await _stop_intent(db_job_id) == "stop":
-                return await _stop_and_keep(result)
-            await importer.cleanup()
-            await _set_job_status(db_job_id, "cancelled")
-            await _set_subscription_result(db_job_id, "cancelled")
+                return await stop_and_keep(result)
+            response = await _end_job(db_job_id, cancelled_outcome(), importer)
             logger.info("[download] cancelled (pre-finalize DB guard): %s", url)
-            return {"status": "cancelled"}
+            return response
 
-        if target_dir.exists() and result.downloaded > 0:
-            if importer.gallery_id:
-                gallery_id = await importer.finalize(
-                    target_dir, partial=bool(all_failed) or result.status in ("failed", "partial")
-                )
-                logger.info("[download] progressive import finalized: gallery_id=%s", gallery_id)
-                # HR-002: record per-file import failures in the structured
-                # progress payload so a "done" job that silently dropped
-                # files is visible, not just logged.
-                import_failures, import_success_count = _import_outcome(importer)
-                if import_failures:
-                    final_progress["import_failures"] = {
-                        "count": len(import_failures),
-                        "success": import_success_count,
-                        "details": list(import_failures[:10]),
-                    }
-                    await _set_job_progress(db_job_id, final_progress)
-            else:
-                # Safety fallback: no progressive import occurred (should be
-                # rare). Complete it in this orchestration step so the DB job
-                # cannot become "done" before ingest has committed.
-                from worker.importer import import_job
+        await _ingest_run(
+            ctx,
+            result,
+            url=url,
+            db_job_id=db_job_id,
+            import_user_id=import_user_id,
+            importer=importer,
+            target_dir=target_dir,
+            all_failed=all_failed,
+            final_progress=final_progress,
+        )
 
-                import_result = await import_job(
-                    ctx,
-                    path=str(target_dir),
-                    db_job_id=db_job_id,
-                    user_id=import_user_id,
-                    source_url=url,
-                )
-                if import_result.get("status") != "done":
-                    raise RuntimeError(import_result.get("error") or "Fallback import failed")
-        elif result.downloaded == 0:
-            logger.info("[download] no new files downloaded (all skipped by archive), skipping import: %s", url)
-
-        # HR-002: if every file the importer attempted in this run failed and
-        # none succeeded, the run is a genuine failure — not "done" and not
-        # merely "partial" — regardless of what gallery-dl itself reported.
         import_failures, import_success_count = _import_outcome(importer)
-        if importer.download_status == "failed":
-            import_failure_count = len(import_failures)
-            err = "All downloaded files failed to import"
-            if import_failures:
-                first = import_failures[0]
-                err = f"{err}: {first['filename']} ({first['error_type']}: {first['error']})"
-            await _set_job_status(db_job_id, "failed", err)
-            await _set_subscription_result(db_job_id, "failed", err)
-            logger.error(
-                "[download] all imported files failed: %s failures=%d",
-                url,
-                import_failure_count,
-            )
-            return {"status": "failed", "error": err, "import_failures": import_failure_count}
-
-        is_partial = bool(all_failed) or result.status in ("failed", "partial") or bool(import_failures)
-        if is_partial:
-            if import_failures and not all_failed and result.status not in ("failed", "partial"):
-                partial_msg = (
-                    f"Partial — {len(import_failures)} file(s) failed to import ({import_success_count} succeeded)"
-                )
-            elif all_failed:
-                partial_msg = f"Partial — {len(all_failed)} pages failed"
-                if result.error:
-                    partial_msg = f"{partial_msg}; {result.error}"
-            else:
-                partial_msg = result.error or "Partial download"
-            await _set_job_status(db_job_id, "partial", partial_msg)
-            await _set_subscription_result(db_job_id, "partial", partial_msg)
+        verdict = decide_verdict(
+            result,
+            all_failed=all_failed,
+            skipped_total=skipped_total,
+            import_status=importer.download_status,
+            import_failures=import_failures,
+            import_success_count=import_success_count,
+        )
+        response = await _end_job(db_job_id, verdict)
+        if response["status"] == "cancelled":
+            logger.info("[download] cancelled during finalize, ingested files kept: %s", url)
+        elif verdict.status == "failed":
+            logger.error("[download] all imported files failed: %s failures=%d", url, len(import_failures))
+        elif verdict.status == "partial":
             logger.warning(
                 "[download] partial: downloaded=%d failed_pages=%s error=%s",
                 result.downloaded,
                 all_failed or [],
                 result.error,
             )
-            return {
-                "status": "partial",
-                "downloaded": result.downloaded,
-                "failed_pages": all_failed,
-                "error": result.error,
-            }
-
-        zero_run = result.downloaded == 0 and skipped_total == 0
-        await _set_job_status(db_job_id, "done")
-        await _set_subscription_result(db_job_id, "done", advance_success=not zero_run)
-        if zero_run:
-            logger.info(
-                "[download] 0/0 run not advancing last_success_at: %s "
-                "(date-after may have filtered all items, or extractor returned empty)",
-                url,
-            )
-        logger.info("[download] done: %s (downloaded=%d)", url, result.downloaded)
-        return {"status": "done", "downloaded": result.downloaded}
+        else:
+            if not verdict.advance_success:
+                logger.info(
+                    "[download] 0/0 run not advancing last_success_at: %s "
+                    "(date-after may have filtered all items, or extractor returned empty)",
+                    url,
+                )
+            logger.info("[download] done: %s (downloaded=%d)", url, result.downloaded)
+        return response
 
     except Exception as exc:
         # Guard: post-download steps (validation, finalize, status update) must never leave
         # a job stuck in 'running'. Downloaded bytes are not the same as a
         # committed gallery: post-processing failure is partial, never done.
         logger.error("[download] post-download steps failed: %s", exc, exc_info=True)
-        fin_status = _postprocess_failure_status(_run_fetched_count(result))
-        fin_err = f"Post-download error: {exc}"
-        await _set_job_status(db_job_id, fin_status, fin_err)
-        await _set_subscription_result(db_job_id, fin_status, fin_err)
-        return {"status": fin_status, "downloaded": result.downloaded, "error": str(exc)}
+        return await _end_job(db_job_id, postprocess_failure_outcome(result, exc))
+
+
+async def _run_download_job(
+    ctx: dict,
+    url: str,
+    source: str = "",
+    options: dict | None = None,
+    db_job_id: str | None = None,
+    total: int | None = None,
+    *,
+    plugin,
+    dl_params,
+    admission_token: uuid.UUID | None,
+    persona_id: int | None = None,
+    site_source_id: str | None = None,
+) -> dict:
+    """Download a gallery via the plugin registry — unified progressive import.
+
+    Phases: prepare (gates) -> load job and importer -> stop/pause gates ->
+    run the plugin -> guards on its result -> post-process and verdict.
+    """
+    logger.info("[download] url=%s", url)
+
+    started_at = datetime.now(UTC)
+
+    prepared = await _prepare_run(ctx, url, plugin, db_job_id, persona_id, site_source_id)
+    if isinstance(prepared, dict):
+        return prepared
+    persona_identity = prepared.persona_identity
+    target_dir = prepared.target_dir
+
+    _base_progress: dict = {} if total is None else {"total": total}
+
+    # ── 6. Progressive Importer (ALL sources) ───────────────────────
+    state = await load_job_state(db_job_id, options)
+    importer = await _build_importer(db_job_id, url, plugin, state)
+
+    # ── 7. Pre-download metadata (native plugins) ──────────────────
+    if hasattr(plugin, "resolve_metadata") and not state.stop_already_requested:
+        await _resolve_metadata(plugin, url, prepared.credentials, importer, db_job_id, _base_progress)
+
+    # ── 8-10. Plugin callbacks ──────────────────────────────────────
+    # Mutable containers so the callbacks can observe updates made by the plugin.
+    timing_ctx: dict = {"semaphore_wait_ms": 0}
+    diagnostic_ctx: dict = {}
+    redis = ctx["redis"]
+    pid_key = f"download:pid:{db_job_id}" if db_job_id else None
+    cancel_check = _make_cancel_check(redis, db_job_id)
+    on_file = _make_on_file(importer, plugin, url, target_dir, db_job_id, _base_progress)
+    callbacks = {
+        "on_progress": make_progress_callback(
+            db_job_id=db_job_id,
+            set_progress=_set_job_progress,
+            importer=importer,
+            base_progress=_base_progress,
+            started_at=started_at,
+            diagnostic_ctx=diagnostic_ctx,
+            timing_ctx=timing_ctx,
+            inactivity_timeout=dl_params.inactivity_timeout,
+        ),
+        "cancel_check": cancel_check,
+        "pid_callback": _make_pid_callback(redis, pid_key),
+        "pause_check": make_pause_check(redis, f"download:pause:{db_job_id}" if db_job_id else None),
+        "on_file": on_file,
+    }
+
+    async def _stop_and_keep(run_result, *, before_start: bool = False) -> dict:
+        return await _finish_stopped(
+            importer=importer,
+            target_dir=target_dir,
+            url=url,
+            plugin=plugin,
+            on_file=on_file,
+            db_job_id=db_job_id,
+            mode=state.mode,
+            started_at=started_at,
+            # A stop before this execution started keeps an earlier run's start,
+            # or none at all for a job that never ran (the boundary stays put).
+            boundary=state.previous_run_start if before_start else started_at,
+            credentials=prepared.credentials,
+            credential_accounts=prepared.credential_accounts,
+            result=run_result,
+        )
+
+    # ── 11. Execute download ────────────────────────────────────────
+    # A stop that arrived before the job started: nothing to download, only the
+    # keep path (leftover staging from an earlier attempt, archive rows, boundary).
+    # Ahead of the pause gate, or a paused job would sit there with its stop unserved.
+    if state.stop_already_requested:
+        logger.info("[download] stop requested before start: %s", db_job_id)
+        return await _stop_and_keep(None, before_start=True)
+
+    # ── Pre-download pause gate (for keep_paused recovery) ─────────
+    if db_job_id:
+        pause_val = await redis.get(f"download:pause:{db_job_id}")
+        if pause_val is not None:
+            await _set_job_status(db_job_id, "paused")
+            logger.info("[download] pre-download pause gate: job %s is paused, skipping", db_job_id)
+            return {"status": "paused"}
+
+    # skip_pages is read when the options are built, inside the plugin's error handling.
+    def _build_options(sem_heartbeat) -> dict:
+        return build_plugin_options(
+            options,
+            db_job_id=db_job_id,
+            sem_heartbeat=sem_heartbeat,
+            inactivity_timeout=dl_params.inactivity_timeout,
+            timing_ctx=timing_ctx,
+            diagnostic_ctx=diagnostic_ctx,
+            persona_identity=persona_identity,
+            mode=state.mode,
+            skip_pages=importer.existing_page_nums,
+        )
+
+    result, response = await _execute_plugin(
+        plugin=plugin,
+        url=url,
+        prepared=prepared,
+        db_job_id=db_job_id,
+        admission_token=admission_token,
+        build_options=_build_options,
+        callbacks=callbacks,
+        importer=importer,
+        stop_and_keep=_stop_and_keep,
+        redis=redis,
+        pid_key=pid_key,
+    )
+    if response is not None:
+        return response
+
+    # Outside the plugin's try: a cooldown failure must not turn a partial result into failed.
+    if persona_identity is not None and result.status in ("failed", "partial"):
+        from services.egress_persona import mark_persona_cooldown, throttle_signal
+
+        signal = throttle_signal(diagnostic_ctx)
+        if signal:
+            await mark_persona_cooldown(persona_identity.persona_id, site_source_id, signal)
+
+    # ── 12. Post-download: stop / cancel guards ─────────────────────
+    response = await _end_before_postprocessing(
+        result,
+        url=url,
+        db_job_id=db_job_id,
+        importer=importer,
+        cancel_check=cancel_check,
+        stop_and_keep=_stop_and_keep,
+    )
+    if response is not None:
+        return response
+
+    return await _post_process(
+        ctx,
+        result,
+        url=url,
+        source_id=plugin.meta.source_id,
+        db_job_id=db_job_id,
+        import_user_id=state.import_user_id,
+        importer=importer,
+        target_dir=target_dir,
+        started_at=started_at,
+        base_progress=_base_progress,
+        diagnostic_ctx=diagnostic_ctx,
+        stop_and_keep=_stop_and_keep,
+    )

@@ -10,7 +10,12 @@ import { t } from '@/lib/i18n'
 import { SkeletonGrid } from '@/components/Skeleton'
 import { EmptyState } from '@/components/EmptyState'
 import type { DownloadJob } from '@/lib/types'
-import { loadDashboardConfig, DASHBOARD_LINKS_CONFIG_KEY } from '@/components/DashboardLinksConfig'
+import {
+  ALL_DASHBOARD_LINKS,
+  loadDashboardConfig,
+  DASHBOARD_LINKS_CONFIG_KEY,
+} from '@/components/DashboardLinksConfig'
+import { useStoredState } from '@/hooks/useStoredState'
 import { passesFeatureFlag } from '@/lib/pageRegistry'
 import { useWsConnection } from '@/lib/ws'
 import { pollingRefreshInterval } from '@/lib/wsPolling'
@@ -68,8 +73,7 @@ function DashboardInner() {
   const activeJobsTotal = jobsData?.total ?? activeJobs.length
 
   // Quick links config — user-customisable via Settings > Dashboard Quick Links
-  // loadDashboardConfig() is SSR-safe (returns ALL_DASHBOARD_LINKS when window is undefined)
-  const [quickLinks, setQuickLinks] = useState(() => loadDashboardConfig())
+  const [quickLinks, setQuickLinks] = useStoredState(loadDashboardConfig, ALL_DASHBOARD_LINKS)
   const { data: features } = useSWR('settings/features', () => api.settings.getFeatures(), {
     revalidateOnFocus: false,
     dedupingInterval: 300000,
@@ -84,7 +88,7 @@ function DashboardInner() {
     }
     window.addEventListener('storage', onStorage)
     return () => window.removeEventListener('storage', onStorage)
-  }, [])
+  }, [setQuickLinks])
 
   // Compact links state — persisted to localStorage.
   // Default: compact on mobile (< lg = 1024px), expanded on desktop.

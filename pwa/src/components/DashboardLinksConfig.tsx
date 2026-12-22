@@ -1,15 +1,16 @@
 'use client'
 
-import { useState, useCallback } from 'react'
+import { useCallback } from 'react'
 import { Check, GripVertical } from 'lucide-react'
 import { t } from '@/lib/i18n'
 import { useLocale } from '@/components/LocaleProvider'
 import { PAGE_REGISTRY, type PageDef } from '@/lib/pageRegistry'
 import { useDragReorder } from '@/hooks/useDragReorder'
+import { useStoredState } from '@/hooks/useStoredState'
 import { persistUiPreferences } from '@/lib/uiPreferences'
 import { Button } from '@/components/ui/button'
 
-const ALL_DASHBOARD_LINKS: PageDef[] = PAGE_REGISTRY.filter((p) => p.dashboard)
+export const ALL_DASHBOARD_LINKS: PageDef[] = PAGE_REGISTRY.filter((p) => p.dashboard)
 
 export const DASHBOARD_LINKS_CONFIG_KEY = 'dashboard_quick_links'
 
@@ -55,43 +56,51 @@ function saveSelectedHrefs(hrefs: string[]) {
   void persistUiPreferences({ dashboard_links: hrefs })
 }
 
+const ALL_DASHBOARD_HREFS = ALL_DASHBOARD_LINKS.map((p) => p.href)
+
 function loadSelectedHrefs(): string[] {
   return loadDashboardConfig().map((p) => p.href)
 }
 
 export function DashboardLinksConfig() {
   useLocale()
-  const [selected, setSelected] = useState<string[]>(() => loadSelectedHrefs())
+  const [selected, setSelected] = useStoredState<string[]>(loadSelectedHrefs, ALL_DASHBOARD_HREFS)
 
-  const handleReorder = useCallback((newItems: string[]) => {
-    setSelected(newItems)
-    saveSelectedHrefs(newItems)
-  }, [])
+  const handleReorder = useCallback(
+    (newItems: string[]) => {
+      setSelected(newItems)
+      saveSelectedHrefs(newItems)
+    },
+    [setSelected],
+  )
 
   const { dragIdx, dragOver, getDragProps } = useDragReorder({
     items: selected,
     onReorder: handleReorder,
   })
 
-  const toggleLink = useCallback((href: string) => {
-    setSelected((prev) => {
-      let next: string[]
-      if (prev.includes(href)) {
-        // Must keep at least 1 selected
-        if (prev.length <= 1) return prev
-        next = prev.filter((h) => h !== href)
-      } else {
-        next = [...prev, href]
-      }
-      saveSelectedHrefs(next)
-      return next
-    })
-  }, [])
+  const toggleLink = useCallback(
+    (href: string) => {
+      setSelected((prev) => {
+        let next: string[]
+        if (prev.includes(href)) {
+          // Must keep at least 1 selected
+          if (prev.length <= 1) return prev
+          next = prev.filter((h) => h !== href)
+        } else {
+          next = [...prev, href]
+        }
+        saveSelectedHrefs(next)
+        return next
+      })
+    },
+    [setSelected],
+  )
 
   const handleReset = useCallback(() => {
     setSelected(DEFAULT_DASHBOARD_HREFS)
     saveSelectedHrefs(DEFAULT_DASHBOARD_HREFS)
-  }, [])
+  }, [setSelected])
 
   const selectedCount = selected.length
 

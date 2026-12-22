@@ -8,6 +8,7 @@ Tests cover:
   - SYSTEM_WORKER_RECOVERED event is emitted with the correct recovery counts
 """
 
+import importlib
 import os
 import sys
 from contextlib import contextmanager
@@ -17,6 +18,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 _backend_dir = os.path.join(os.path.dirname(__file__), "..")
 if os.path.abspath(_backend_dir) not in sys.path:
     sys.path.insert(0, os.path.abspath(_backend_dir))
+
+# The package attribute ``worker.startup`` is the function, so patch the module object.
+startup_steps = importlib.import_module("worker.startup")
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -149,9 +153,18 @@ def _make_session(running_jobs=None, queued_jobs=None, paused_jobs=None):
 def _startup_patches(redis_mock, session, mock_enqueue=None, mock_emit=None):
     """Context manager that patches all startup() side-effects.
 
-    redis_mock is used as the return value for get_redis(), so that
-    RedisWithQueue delegates to the test's mock (which carries strategy settings).
+    The activity recorder and trace sink are process-wide singletons: a real
+    start leaves a task on this test's event loop. They are patched out here
+    because ``_side_effect_patches`` is at the compiler's limit of nested blocks.
     """
+    with patch("core.activity.recorder.start"), patch("core.telemetry.sink.start"):
+        with _side_effect_patches(redis_mock, session, mock_enqueue, mock_emit) as mocks:
+            yield mocks
+
+
+@contextmanager
+def _side_effect_patches(redis_mock, session, mock_enqueue, mock_emit):
+    """redis_mock is what get_redis() returns; it carries the strategy settings."""
     if mock_enqueue is None:
         mock_enqueue = AsyncMock()
     if mock_emit is None:
@@ -173,21 +186,23 @@ def _startup_patches(redis_mock, session, mock_enqueue=None, mock_emit=None):
         patch("core.schema_guard.assert_db_at_head", new_callable=AsyncMock),
         patch("core.redis_client.init_redis", new_callable=AsyncMock),
         patch("core.redis_client.get_redis", return_value=redis_mock),
-        patch("core.log_handler.install_log_handler"),
+        patch("core.logging_setup.install_trace_handler"),
         patch("core.log_handler.apply_log_level_from_redis", new_callable=AsyncMock),
         patch("plugins.init_plugins", new_callable=AsyncMock),
         patch("core.site_config.site_config_service", mock_site_config),
         patch("core.adaptive.adaptive_engine", mock_adaptive),
-        patch("worker.ensure_venv", new_callable=AsyncMock),
-        patch("worker._ensure_archive_table_schema", new_callable=AsyncMock),
+        patch.object(startup_steps, "ensure_venv", new_callable=AsyncMock),
+        patch.object(startup_steps, "_ensure_archive_table_schema", new_callable=AsyncMock),
         patch("core.database.AsyncSessionLocal", return_value=session),
-        patch("worker.enqueue_download_job", mock_enqueue),
-        patch("worker.compute_job_key", side_effect=lambda jid, rc: f"retry:{jid}:{rc}" if rc > 0 else str(jid)),
+        patch.object(startup_steps, "enqueue_download_job", mock_enqueue),
+        patch.object(
+            startup_steps, "compute_job_key", side_effect=lambda jid, rc: f"retry:{jid}:{rc}" if rc > 0 else str(jid)
+        ),
         patch("core.events.emit_safe", mock_emit),
         patch("worker._watcher") as mock_watcher,
         patch("worker.asyncio.ensure_future", side_effect=_discard_background_task),
         patch("worker.asyncio.get_running_loop", return_value=MagicMock()),
-        patch("worker.get_monitored_library_paths", new_callable=AsyncMock, return_value=[]),
+        patch.object(startup_steps, "get_monitored_library_paths", new_callable=AsyncMock, return_value=[]),
         patch("glob.glob", return_value=[]),
         patch("core.queue.enqueue", new_callable=AsyncMock),
     ):

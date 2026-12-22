@@ -493,6 +493,25 @@ class TestExternalDownload:
             assert "job_id" in data
             assert data["status"] == "queued"
 
+    async def test_token_download_is_recorded_as_activity_of_the_token_owner(self, ext_client, db_session):
+        """A write made with an API token used to leave no activity row: only cookie auth set the user."""
+        from unittest.mock import patch
+
+        user_id = await _insert_user(db_session)
+        await _insert_token(db_session, user_id, _TEST_TOKEN_HASH)
+
+        with patch("core.activity.record") as rec:
+            await ext_client.post(
+                "/api/external/v1/download",
+                params={"url": "https://e-hentai.org/g/123456/abcdef/"},
+                headers={"X-API-Token": _TEST_TOKEN},
+            )
+
+        rows = [c.args[0] for c in rec.call_args_list if c.args[0].kind == "http"]
+        assert [(e.action, e.resource_id, e.user_id) for e in rows] == [
+            ("http.post", "/api/external/v1/download", user_id)
+        ]
+
     async def test_enqueue_download_stamps_persona_key_when_site_spreads_personas(self, ext_client, db_session):
         """Regression: the external trigger also persists the persona-mode key at write time."""
         from unittest.mock import AsyncMock

@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
+import { useStoredState } from '@/hooks/useStoredState'
 import {
   GRID_DENSITY_OVERRIDE_KEY,
   loadLibraryDensityOverride,
@@ -8,7 +9,7 @@ import {
 } from '@/lib/uiPreferences'
 
 export function useLibraryDensityOverride(): GridDensityPreference | null {
-  const [override, setOverride] = useState(loadLibraryDensityOverride)
+  const [override, setOverride] = useStoredState(loadLibraryDensityOverride, null)
 
   useEffect(() => {
     const refresh = (event?: StorageEvent) => {
@@ -17,7 +18,7 @@ export function useLibraryDensityOverride(): GridDensityPreference | null {
     }
     window.addEventListener('storage', refresh)
     return () => window.removeEventListener('storage', refresh)
-  }, [])
+  }, [setOverride])
 
   return override
 }

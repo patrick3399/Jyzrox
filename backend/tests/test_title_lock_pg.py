@@ -81,12 +81,12 @@ async def _redownload(db, incoming_title: str) -> str:
     from sqlalchemy.dialects.postgresql import insert as pg_insert
 
     from db.models import Gallery
-    from worker.progressive import _upsert_metadata_set
+    from services.gallery_ingest import metadata_conflict_set
 
     stmt = pg_insert(Gallery).values(source="x", source_id="1", title=incoming_title, tags_array=[])
     stmt = stmt.on_conflict_do_update(
         index_elements=["source", "source_id"],
-        set_=_upsert_metadata_set(stmt.excluded, include_title_tags=True),
+        set_=metadata_conflict_set(stmt.excluded, include_title_tags=True),
     ).returning(Gallery.id)
     async with db() as session:
         gid = (await session.execute(stmt)).scalar_one()
@@ -127,7 +127,7 @@ async def _source_value(db, gid: int):
 
 
 async def _record(db, gid: int, title: str | None) -> None:
-    from worker.progressive import record_locked_title_source
+    from services.gallery_ingest import record_locked_title_source
 
     async with db() as session:
         await record_locked_title_source(session, gid, title)
