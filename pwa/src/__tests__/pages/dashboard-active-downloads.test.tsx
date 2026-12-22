@@ -39,6 +39,7 @@ vi.mock('@/lib/i18n', () => ({
 
 vi.mock('@/components/DashboardLinksConfig', () => ({
   DASHBOARD_LINKS_CONFIG_KEY: 'dashboard_links_config',
+  ALL_DASHBOARD_LINKS: [],
   loadDashboardConfig: () => [],
 }))
 

@@ -1,7 +1,9 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
+import { useStoredState } from '@/hooks/useStoredState'
 import {
+  DEFAULT_DISPLAY_PREFERENCES,
   FONT_SCALE_KEY,
   GRID_COLUMNS_KEY,
   GRID_DENSITY_KEY,
@@ -11,7 +13,10 @@ import {
 const DISPLAY_KEYS = new Set([GRID_DENSITY_KEY, GRID_COLUMNS_KEY, FONT_SCALE_KEY])
 
 export function useDisplayPreferences() {
-  const [preferences, setPreferences] = useState(loadLocalDisplayPreferences)
+  const [preferences, setPreferences] = useStoredState(
+    loadLocalDisplayPreferences,
+    DEFAULT_DISPLAY_PREFERENCES,
+  )
 
   useEffect(() => {
     const refresh = (event?: StorageEvent) => {
@@ -20,7 +25,7 @@ export function useDisplayPreferences() {
     }
     window.addEventListener('storage', refresh)
     return () => window.removeEventListener('storage', refresh)
-  }, [])
+  }, [setPreferences])
 
   return preferences
 }

@@ -179,16 +179,18 @@ export function saveLocalDisplayPreferences(
   }
 }
 
-export function loadLocalDisplayPreferences(): Required<
+type DisplayPreferences = Required<
   Pick<UiPreferences, 'gallery_grid_density' | 'gallery_grid_columns' | 'font_scale'>
-> {
-  if (typeof window === 'undefined') {
-    return {
-      gallery_grid_density: 'comfortable',
-      gallery_grid_columns: 0,
-      font_scale: 1,
-    }
-  }
+>
+
+export const DEFAULT_DISPLAY_PREFERENCES: DisplayPreferences = {
+  gallery_grid_density: 'comfortable',
+  gallery_grid_columns: 0,
+  font_scale: 1,
+}
+
+export function loadLocalDisplayPreferences(): DisplayPreferences {
+  if (typeof window === 'undefined') return DEFAULT_DISPLAY_PREFERENCES
 
   const density = localStorage.getItem(GRID_DENSITY_KEY)
   const columns = Number(localStorage.getItem(GRID_COLUMNS_KEY))
