@@ -92,6 +92,8 @@ async def _set_job_status(
             if job:
                 if required_current_status is not None and job.status != required_current_status:
                     return False
+                # The cancel route already recorded this; the worker only confirms it.
+                repeats_cancel = status == "cancelled" and job.status == "cancelled"
                 job.status = status
                 if error:
                     job.error = error
@@ -114,6 +116,7 @@ async def _set_job_status(
                             "status": status,
                             "progress": job.progress,
                             "user_id": job.user_id,
+                            "progress_only": repeats_cancel,
                         }
                     )
                 except Exception:

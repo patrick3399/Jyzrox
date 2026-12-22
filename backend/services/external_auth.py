@@ -4,7 +4,7 @@ import hashlib
 import logging
 import time
 
-from fastapi import Header, HTTPException
+from fastapi import Header, HTTPException, Request
 from sqlalchemy import func, text, update
 
 from core.database import async_session
@@ -43,8 +43,10 @@ async def authenticate_token(x_api_token: str, bucket: str, limit: int) -> dict:
     return {"user_id": token.user_id, "token_id": token.id, "role": token.role or "viewer"}
 
 
-async def verify_api_token(x_api_token: str = Header(...)):
-    return await authenticate_token(x_api_token, "ext", _RATE_LIMIT_REQUESTS)
+async def verify_api_token(request: Request, x_api_token: str = Header(...)):
+    token = await authenticate_token(x_api_token, "ext", _RATE_LIMIT_REQUESTS)
+    request.state.auth_user_id = token["user_id"]  # who did it, for the activity log
+    return token
 
 
 async def verify_api_token_for_page_file(x_api_token: str = Header(...)):

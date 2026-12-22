@@ -488,6 +488,7 @@ async def pixiv_collection_job(
             resource_type="pixiv_author_collection",
             resource_id=gallery_id,
             pixiv_user_id=user_id,
+            persist=False,  # _set_job_status recorded the outcome
             completed=completed,
             full_reconcile=full_reconcile,
         )
@@ -518,6 +519,7 @@ async def pixiv_collection_job(
             actor_user_id=owner_user_id,
             resource_type="pixiv_author_collection",
             resource_id=user_id,
+            persist=False,  # _set_job_status recorded the outcome
             error=str(exc),
         )
         if subscription_id:

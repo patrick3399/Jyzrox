@@ -2,7 +2,7 @@
 
 from datetime import UTC
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -317,3 +317,25 @@ async def test_missing_credentials_release_the_author_lock():
     assert result["status"] == "failed"
     set_status.assert_any_await(_JOB_ID, "failed", "Pixiv credentials not configured")
     redis.delete.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_collection_outcome_event_does_not_duplicate_the_job_activity_row():
+    """_set_job_status already records the outcome; the collection event only refreshes the UI."""
+    redis = _lock_redis(acquired=True, holder=_JOB_ID)
+    set_status = AsyncMock(return_value=True)
+    emitted = AsyncMock()
+
+    with (
+        patch("worker.pixiv_collection.read_stop_intent", AsyncMock(return_value=None)),
+        patch("worker.pixiv_collection.ProgressiveImporter", return_value=MagicMock(gallery_id=None)),
+        patch("core.events.event_bus.emit", emitted),
+    ):
+        # PixivClient raises in this harness, so the run ends on the failure path.
+        result = await _run_collection_job(redis, set_status)
+
+    assert result["status"] == "failed"
+    set_status.assert_any_await(_JOB_ID, "failed", "must not sync")
+    assert [(e.args[0].event_type.value, e.args[0].persist) for e in emitted.await_args_list] == [
+        ("download.failed", False)
+    ]

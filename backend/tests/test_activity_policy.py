@@ -296,3 +296,35 @@ async def test_log_audit_row_carries_an_outcome(db_session, db_session_factory, 
         await log_audit(None, action)
 
     assert (await db_session.execute(text("SELECT outcome FROM audit_logs"))).scalar_one() == outcome
+
+
+async def _set_status_and_record(current: str, new: str):
+    from worker.helpers import _set_job_status
+
+    job = MagicMock(status=current, user_id=1, progress=None)
+    session = AsyncMock()
+    session.get = AsyncMock(return_value=job)
+    session.__aenter__.return_value = session
+    redis, pipe = _redis()
+    with (
+        patch("worker.helpers.AsyncSessionLocal", return_value=session),
+        patch("core.redis_client.get_redis", return_value=redis),
+        patch("core.activity.record") as rec,
+    ):
+        assert await _set_job_status("00000000-0000-0000-0000-000000000001", new)
+    return rec, pipe
+
+
+async def test_worker_confirming_an_already_cancelled_job_adds_no_second_activity_row():
+    """The cancel route wrote the row; the worker only repeats the status when it notices."""
+    rec, pipe = await _set_status_and_record("cancelled", "cancelled")
+
+    rec.assert_not_called()
+    assert "events:download.cancelled" in [c.args[0] for c in pipe.publish.call_args_list]
+
+
+async def test_worker_initiated_cancel_is_still_recorded():
+    """A Pixiv sync cancels itself when its gallery is in the trash; no route recorded that."""
+    rec, _ = await _set_status_and_record("running", "cancelled")
+
+    assert rec.call_args.args[0].action == "download.cancelled"
