@@ -3,12 +3,12 @@
 import asyncio
 from contextlib import suppress
 
-from core.redis_client import get_redis
+from core.redis_client import get_pubsub_redis
 
 
 def get_pubsub():
     """Return a new PubSub object for subscribing to channels."""
-    return get_redis().pubsub()
+    return get_pubsub_redis().pubsub()
 
 
 _PUBSUB_RETRY_START = 1.0

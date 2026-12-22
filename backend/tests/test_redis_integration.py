@@ -4,7 +4,7 @@ Unit tests for core.redis_client — connection lifecycle and utility functions.
 Covers:
 - get_redis() raises RuntimeError when _redis is None
 - get_redis() returns the Redis instance when initialised
-- init_redis() creates a Redis connection via aioredis.from_url
+- init_redis() caps command connections and keeps pub/sub on its own client
 - close_redis() calls aclose() on the current Redis instance
 - get_typed_download_delay() reads per-source typed delay; returns 0 when boosted
 - publish_job_event() delegates to EventBus for known types; falls back to legacy channel for unknown types
@@ -22,6 +22,7 @@ Implementation note on init_redis / close_redis:
   patches so subsequent tests are unaffected.
 """
 
+import asyncio
 import contextlib
 import json
 import time
@@ -84,35 +85,97 @@ def test_get_redis_returns_instance_when_initialized():
 # ---------------------------------------------------------------------------
 
 
-async def test_init_redis_creates_connection_via_aioredis():
-    """init_redis() must call aioredis.from_url and store the result in _redis."""
-    original = mod._redis
-    mod._redis = None
-    fake_redis = AsyncMock()
+@contextlib.asynccontextmanager
+async def _fake_redis_server():
+    """Loopback RESP server that counts how many clients are connected at once."""
+    stats = {"live": 0, "peak": 0}
+
+    async def serve(reader, writer):
+        stats["live"] += 1
+        stats["peak"] = max(stats["peak"], stats["live"])
+        try:
+            while header := await reader.readline():
+                args = []
+                for _ in range(int(header[1:])):
+                    size = int((await reader.readline())[1:])
+                    args.append((await reader.readexactly(size + 2))[:-2])
+                await asyncio.sleep(0.002)
+                if args[0].upper() == b"SUBSCRIBE":
+                    writer.write(b"*3\r\n$9\r\nsubscribe\r\n$1\r\nx\r\n:1\r\n")
+                elif args[0].upper() == b"GET":
+                    writer.write(b"$1\r\nv\r\n")
+                else:
+                    writer.write(b"+OK\r\n")
+                await writer.drain()
+        except ConnectionError, asyncio.IncompleteReadError:
+            pass
+        finally:
+            stats["live"] -= 1
+            writer.close()
+
+    server = await asyncio.start_server(serve, "127.0.0.1", 0, backlog=1024)
     try:
-        with _real_redis_fns():
-            with patch("core.redis_client.aioredis.from_url", return_value=fake_redis) as mock_from_url:
-                await mod.init_redis()
-                mock_from_url.assert_called_once()
-                assert mod._redis is fake_redis
+        yield f"redis://127.0.0.1:{server.sockets[0].getsockname()[1]}/0", stats
     finally:
-        mod._redis = original
+        server.close()
 
 
-async def test_init_redis_passes_redis_url_from_settings():
-    """init_redis() must pass settings.redis_url as the first argument to from_url."""
-    original = mod._redis
-    mod._redis = None
+@contextlib.asynccontextmanager
+async def _initialised_redis(url: str):
+    """Run the real init_redis()/close_redis() against `url`."""
+    originals = (mod._redis, mod._pubsub_redis)
     try:
-        with _real_redis_fns():
-            with patch("core.redis_client.aioredis.from_url", return_value=AsyncMock()) as mock_from_url:
-                await mod.init_redis()
-                call_args = mock_from_url.call_args
-                redis_url = call_args[0][0]
-                assert isinstance(redis_url, str)
-                assert "://" in redis_url
+        with _real_redis_fns(), patch.object(mod.settings, "redis_url", url):
+            await mod.init_redis()
+            try:
+                yield
+            finally:
+                await mod.close_redis()
     finally:
-        mod._redis = original
+        mod._redis, mod._pubsub_redis = originals
+
+
+async def test_redis_burst_above_cap_waits_instead_of_opening_one_connection_each():
+    """Incident 2026-12-12: ~1000 concurrent reads opened ~1000 sockets that were never
+    closed, and the worker sat at its 1024 file limit until restarted."""
+    async with _fake_redis_server() as (url, stats), _initialised_redis(url):
+        results = await asyncio.gather(*(mod.get_redis().get("k") for _ in range(300)))
+
+    assert results == [b"v"] * 300
+    assert stats["peak"] <= mod.REDIS_MAX_CONNECTIONS
+
+
+async def test_open_pubsub_subscribers_do_not_consume_command_pool_slots():
+    """Each WebSocket holds a subscription for its lifetime; enough of them must not
+    leave ordinary commands waiting for a connection."""
+    from core.redis_pubsub import get_pubsub
+
+    async with _fake_redis_server() as (url, _), _initialised_redis(url):
+        subscribers = [get_pubsub() for _ in range(mod.REDIS_MAX_CONNECTIONS + 1)]
+        try:
+            for pubsub in subscribers:
+                await pubsub.subscribe("x")
+            assert await asyncio.wait_for(mod.get_redis().get("k"), timeout=2) == b"v"
+        finally:
+            for pubsub in subscribers:
+                await pubsub.aclose()
+
+
+async def test_close_redis_disconnects_command_and_pubsub_connections():
+    """Pools handed to a client are only closed when the client owns them."""
+    from core.redis_pubsub import get_pubsub
+
+    async with _fake_redis_server() as (url, stats):
+        async with _initialised_redis(url):
+            await mod.get_redis().get("k")
+            pubsub = get_pubsub()
+            await pubsub.subscribe("x")
+            assert stats["live"] == 2
+        for _ in range(100):
+            if stats["live"] == 0:
+                break
+            await asyncio.sleep(0.01)
+        assert stats["live"] == 0
 
 
 # ---------------------------------------------------------------------------
@@ -324,18 +387,23 @@ async def test_publish_job_event_does_not_raise_when_redis_errors():
 # ---------------------------------------------------------------------------
 
 
-def test_get_pubsub_returns_pubsub_from_redis_instance():
-    """get_pubsub() must return the PubSub object produced by the Redis instance."""
+def test_get_pubsub_returns_pubsub_from_the_dedicated_client():
+    """get_pubsub() must use the pub/sub client, not the capped command client."""
     from core.redis_client import get_pubsub
 
     mock_pubsub = object()
-    mock_redis = AsyncMock()
-    mock_redis.pubsub = lambda: mock_pubsub
+    pubsub_client = MagicMock()
+    pubsub_client.pubsub.return_value = mock_pubsub
 
-    with patch("core.redis_pubsub.get_redis", return_value=mock_redis):
-        result = get_pubsub()
+    with patch.object(mod, "_pubsub_redis", pubsub_client):
+        assert get_pubsub() is mock_pubsub
 
-    assert result is mock_pubsub
+
+def test_get_pubsub_raises_when_not_initialized():
+    from core.redis_client import get_pubsub
+
+    with patch.object(mod, "_pubsub_redis", None), pytest.raises(RuntimeError, match="not initialised"):
+        get_pubsub()
 
 
 # ---------------------------------------------------------------------------
