@@ -7,6 +7,7 @@ import time
 from fastapi import Header, HTTPException, Request
 from sqlalchemy import func, text, update
 
+from core.auth import ROLE_HIERARCHY
 from core.database import async_session
 from core.redis_client import get_redis
 from db.models import ApiToken
@@ -14,7 +15,12 @@ from db.models import ApiToken
 logger = logging.getLogger(__name__)
 
 
-async def authenticate_token(x_api_token: str, bucket: str, limit: int) -> dict:
+async def authenticate_token(x_api_token: str, bucket: str, limit: int, *, allow_suggestions: bool = False) -> dict:
+    """Resolve an API token and count the request in ``bucket``.
+
+    A token whose scope is not "full" is refused unless the caller opts in, so a
+    new endpoint is closed to restricted tokens by default (ADR 0034).
+    """
     if not x_api_token:
         raise HTTPException(status_code=401, detail="Missing X-API-Token header")
 
@@ -22,7 +28,7 @@ async def authenticate_token(x_api_token: str, bucket: str, limit: int) -> dict:
     async with async_session() as session:
         result = await session.execute(
             text(
-                "SELECT t.id, t.user_id, u.role "
+                "SELECT t.id, t.user_id, t.scope, u.role "
                 "FROM api_tokens t JOIN users u ON t.user_id = u.id "
                 "WHERE t.token_hash = :hash AND (t.expires_at IS NULL OR t.expires_at > now())"
             ),
@@ -32,6 +38,8 @@ async def authenticate_token(x_api_token: str, bucket: str, limit: int) -> dict:
 
     if not token:
         raise HTTPException(status_code=401, detail="Invalid or expired API token")
+    if token.scope != "full" and not allow_suggestions:
+        raise HTTPException(status_code=403, detail="This API token may only use the suggestion endpoints")
 
     await check_rate_limit(token.id, bucket, limit)
 
@@ -58,10 +66,31 @@ async def verify_api_token_for_page_file(x_api_token: str = Header(...)):
     return await authenticate_token(x_api_token, "ext-file", _FILE_RATE_LIMIT_REQUESTS)
 
 
+async def _authenticate_suggestion_token(x_api_token: str, bucket: str, limit: int) -> dict:
+    token = await authenticate_token(x_api_token, bucket, limit, allow_suggestions=True)
+    if ROLE_HIERARCHY.get(token["role"], 0) < ROLE_HIERARCHY["member"]:
+        raise HTTPException(status_code=403, detail="The member role is required")
+    return token
+
+
+async def verify_suggestion_token(request: Request, x_api_token: str = Header(...)):
+    """Token check for suggestion metadata calls; accepts both scopes."""
+    token = await _authenticate_suggestion_token(x_api_token, "ext-suggest", _SUGGEST_RATE_LIMIT_REQUESTS)
+    request.state.auth_user_id = token["user_id"]  # who did it, for the activity log
+    return token
+
+
+async def verify_suggestion_token_for_thumbnail(x_api_token: str = Header(...)):
+    """Token check for suggestion thumbnails, counted in their own bucket."""
+    return await _authenticate_suggestion_token(x_api_token, "ext-thumb", _THUMB_RATE_LIMIT_REQUESTS)
+
+
 # ── Rate limiter ──────────────────────────────────────────────────────
 
 _RATE_LIMIT_REQUESTS = 10  # max metadata/action requests per window
 _FILE_RATE_LIMIT_REQUESTS = 600  # max page-file requests per window
+_SUGGEST_RATE_LIMIT_REQUESTS = 600
+_THUMB_RATE_LIMIT_REQUESTS = 3000
 _RATE_LIMIT_WINDOW = 60  # window size in seconds
 
 

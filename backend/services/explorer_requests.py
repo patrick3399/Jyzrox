@@ -4,7 +4,7 @@ import json
 from typing import Any, Literal
 
 from fastapi import HTTPException
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
 from core.redis_client import get_redis
 from services.explorer_filesystem import (
@@ -92,6 +92,8 @@ class PurgeImagesRequest(BaseModel):
     image_ids: list[int] | None = Field(default=None, max_length=1000)
     all_hidden: bool = False
     dry_run: bool = False
+    # Only images hidden before this moment (the time of a preview) are deleted.
+    hidden_before: AwareDatetime | None = None
 
     @model_validator(mode="after")
     def validate_target(self):

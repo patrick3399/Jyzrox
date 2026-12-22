@@ -4,6 +4,7 @@ import hashlib
 import logging
 import secrets
 from datetime import UTC, datetime
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
@@ -22,6 +23,7 @@ _member = require_role("member")
 class CreateTokenRequest(BaseModel):
     name: str
     expires_days: int | None = None  # None = never expires
+    scope: Literal["full", "suggestions"] = "full"
 
 
 @router.get("/tokens")
@@ -30,7 +32,7 @@ async def list_tokens(auth: dict = Depends(_member)):
     async with async_session() as session:
         rows = await session.execute(
             text("""
-                SELECT id, name, token_hash, created_at, last_used_at, expires_at
+                SELECT id, name, token_hash, created_at, last_used_at, expires_at, scope
                 FROM api_tokens
                 WHERE user_id = :uid
                 ORDER BY created_at DESC
@@ -47,6 +49,7 @@ async def list_tokens(auth: dict = Depends(_member)):
                 "created_at": r.created_at.isoformat() if r.created_at else None,
                 "last_used_at": r.last_used_at.isoformat() if r.last_used_at else None,
                 "expires_at": r.expires_at.isoformat() if r.expires_at else None,
+                "scope": r.scope,
             }
         )
     return {"tokens": tokens}
@@ -79,8 +82,8 @@ async def create_token(
     async with async_session() as session:
         result = await session.execute(
             text("""
-                INSERT INTO api_tokens (user_id, name, token_hash, expires_at)
-                VALUES (:uid, :name, :hash, :exp)
+                INSERT INTO api_tokens (user_id, name, token_hash, expires_at, scope)
+                VALUES (:uid, :name, :hash, :exp, :scope)
                 RETURNING id, created_at
             """),
             {
@@ -88,6 +91,7 @@ async def create_token(
                 "name": req.name.strip(),
                 "hash": token_hash,
                 "exp": expires_at,
+                "scope": req.scope,
             },
         )
         row = result.fetchone()
@@ -99,6 +103,7 @@ async def create_token(
         "token": raw_token,
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "expires_at": expires_at.isoformat() if expires_at else None,
+        "scope": req.scope,
     }
 
 

@@ -40,7 +40,9 @@ from db.models_gallery import BlobLocation as BlobLocation
 from db.models_gallery import BlobRelationship as BlobRelationship
 from db.models_gallery import Gallery as Gallery
 from db.models_gallery import GalleryTag as GalleryTag
+from db.models_gallery import HideSuggestion as HideSuggestion
 from db.models_gallery import Image as Image
+from db.models_gallery import ImageKeep as ImageKeep
 from db.models_gallery import ReadProgress as ReadProgress
 from db.models_gallery import Tag as Tag
 from db.models_gallery import TagAlias as TagAlias

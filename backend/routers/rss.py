@@ -30,7 +30,7 @@ async def _verify_rss_token(token: str = Query(..., alias="token")) -> dict:
     async with async_session() as session:
         result = await session.execute(
             text(
-                "SELECT t.id, t.user_id, u.role "
+                "SELECT t.id, t.user_id, t.scope, u.role "
                 "FROM api_tokens t JOIN users u ON t.user_id = u.id "
                 "WHERE t.token_hash = :hash AND (t.expires_at IS NULL OR t.expires_at > now())"
             ),
@@ -40,6 +40,8 @@ async def _verify_rss_token(token: str = Query(..., alias="token")) -> dict:
 
     if not row:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
+    if row.scope != "full":
+        raise HTTPException(status_code=403, detail="This API token may only use the suggestion endpoints")
 
     return {"user_id": row.user_id, "token_id": row.id, "role": row.role or "viewer"}
 

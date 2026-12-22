@@ -25,7 +25,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import case, delete, select, update
+from sqlalchemy import case, delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.models import Blob, Image, WorkbenchOperation
@@ -51,10 +51,13 @@ async def purge_hidden_images(
     *,
     dry_run: bool,
     operation_id: uuid.UUID | None = None,
+    hidden_before: datetime | None = None,
 ) -> dict:
     """Permanently delete ``user_hidden`` CAS images of one gallery.
 
-    ``image_ids=None`` means every hidden image of the gallery.  Raises 404
+    ``image_ids=None`` means every hidden image of the gallery.  With
+    ``hidden_before``, images hidden at or after that moment are left alone (a
+    missing ``hidden_at`` counts as earlier).  Raises 404
     (missing or inaccessible), 403 (no write access) or 409 (trashed gallery or
     active download).  The returned dict is the response body.
     """
@@ -65,6 +68,7 @@ async def purge_hidden_images(
         select(
             Image.id,
             Image.visibility,
+            Image.hidden_at,
             Image.filename,
             Image.external_path,
             Image.blob_sha256,
@@ -75,9 +79,14 @@ async def purge_hidden_images(
         .outerjoin(Blob, Blob.sha256 == Image.blob_sha256)
         .where(Image.gallery_id == gallery.id)
     )
+    hidden_filter: list[Any] = []
+    if hidden_before is not None:
+        hidden_before = hidden_before.astimezone(UTC)
+        hidden_filter = [or_(Image.hidden_at.is_(None), Image.hidden_at < hidden_before)]
+        stmt = stmt.add_columns((or_(*hidden_filter)).label("hidden_early"))
     requested = list(dict.fromkeys(image_ids)) if image_ids is not None else None
     if requested is None:
-        stmt = stmt.where(Image.visibility == "user_hidden")
+        stmt = stmt.where(Image.visibility == "user_hidden", *hidden_filter)
         rows = (await db.execute(stmt)).all()
     else:
         rows = []
@@ -88,7 +97,7 @@ async def purge_hidden_images(
     skipped_not_hidden = skipped_pending = skipped_external = 0
     candidates = []
     for row in rows:
-        if row.visibility != "user_hidden":
+        if row.visibility != "user_hidden" or (hidden_before is not None and not row.hidden_early):
             skipped_not_hidden += 1
         elif row.blob_sha256 is None:
             skipped_pending += 1
@@ -139,7 +148,12 @@ async def purge_hidden_images(
         deleted_ids = (
             await db.execute(
                 delete(Image)
-                .where(Image.id.in_(chunk), Image.gallery_id == gallery.id, Image.visibility == "user_hidden")
+                .where(
+                    Image.id.in_(chunk),
+                    Image.gallery_id == gallery.id,
+                    Image.visibility == "user_hidden",
+                    *hidden_filter,
+                )
                 .returning(Image.id)
                 .execution_options(synchronize_session=False)
             )
@@ -195,6 +209,7 @@ async def purge_hidden_images(
             "gallery_id": gallery.id,
             "all_hidden": requested is None,
             "image_ids": requested if requested is not None else [],
+            "hidden_before": hidden_before.isoformat() if hidden_before else None,
         },
         progress={key: result[key] for key in result if key not in {"gallery_id", "dry_run", "operation_id"}},
         started_at=started_at,

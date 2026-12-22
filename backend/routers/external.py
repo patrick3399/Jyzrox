@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from core.config import settings
 from core.redis_client import get_redis
 
-from . import external_download, external_images, external_status
+from . import external_download, external_images, external_status, external_suggestions
 
 
 async def _require_external_api_enabled():
@@ -24,3 +24,4 @@ router = APIRouter(tags=["external"], dependencies=[Depends(_require_external_ap
 router.include_router(external_status.router)
 router.include_router(external_images.router)
 router.include_router(external_download.router)
+router.include_router(external_suggestions.router)

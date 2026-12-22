@@ -200,6 +200,7 @@ async def purge_gallery_images(
         None if request.all_hidden else request.image_ids,
         auth,
         dry_run=request.dry_run,
+        hidden_before=request.hidden_before,
     )
     if not request.dry_run and (result["purged"] or result["blobs_deleted"]):
         await invalidate_sources_cache()

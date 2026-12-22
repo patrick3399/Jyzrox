@@ -271,6 +271,30 @@ def gallery_access_filter(auth: dict):
     )
 
 
+def gallery_write_filter(auth: dict):
+    """SQL form of ``has_gallery_write_access`` for list queries; also excludes trashed galleries."""
+    from sqlalchemy import and_, or_, select
+
+    from db.models import Gallery, GalleryPermission
+
+    not_deleted = Gallery.deleted_at.is_(None)
+    if auth.get("role") == "admin":
+        return not_deleted
+    user_id = auth["user_id"]
+    return and_(
+        not_deleted,
+        or_(
+            Gallery.created_by_user_id == user_id,
+            Gallery.created_by_user_id.is_(None),
+            Gallery.id.in_(
+                select(GalleryPermission.gallery_id).where(
+                    GalleryPermission.user_id == user_id, GalleryPermission.can_edit.is_(True)
+                )
+            ),
+        ),
+    )
+
+
 async def has_gallery_write_access(session, gallery_id: int, created_by_user_id: int | None, auth: dict) -> bool:
     """Whether the caller may mutate a gallery's content.
 

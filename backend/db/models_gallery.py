@@ -3,6 +3,7 @@
 from datetime import datetime
 
 from sqlalchemy import (
+    REAL,
     BigInteger,
     Boolean,
     Float,
@@ -158,6 +159,35 @@ class Image(Base):
 
     gallery: Mapped[Gallery] = relationship(back_populates="images")
     blob: Mapped[Blob | None] = relationship()
+
+
+class HideSuggestion(Base):
+    """A hint from an outside program that an image could be hidden (ADR 0034).
+
+    Counts only while ``blob_sha256`` equals the image's current one.
+    """
+
+    __tablename__ = "hide_suggestions"
+    __table_args__ = (Index("idx_hide_suggestions_score", text("score DESC"), "image_id"),)
+
+    image_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("images.id", ondelete="CASCADE"), primary_key=True)
+    blob_sha256: Mapped[str] = mapped_column(Text, nullable=False)
+    score: Mapped[float] = mapped_column(REAL, nullable=False)
+    reason: Mapped[str | None] = mapped_column(Text)
+    provider: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class ImageKeep(Base):
+    """A user's decision to keep an image; counts only while ``blob_sha256`` still matches."""
+
+    __tablename__ = "image_keeps"
+
+    image_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("images.id", ondelete="CASCADE"), primary_key=True)
+    blob_sha256: Mapped[str] = mapped_column(Text, nullable=False)
+    user_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
+    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
 class Tag(Base):
