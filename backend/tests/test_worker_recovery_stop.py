@@ -1,5 +1,6 @@
 """A stop is a durable intent: restart recovery and the retry cron must serve it, never re-run or fail it away."""
 
+import importlib
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
@@ -7,6 +8,9 @@ import pytest
 
 from tests._download_stop_support import add_job, utc
 from tests.test_worker_recovery import _make_job, _make_redis, _make_session, _run_startup
+
+# The package attribute ``worker.startup`` is the function, so patch the module object.
+startup_steps = importlib.import_module("worker.startup")
 
 STOP_AT = datetime(2026, 10, 30, 10, 0, tzinfo=UTC)
 
@@ -25,8 +29,8 @@ async def _startup(job, *, running=None, paused=None, queued=None, strategy_runn
     )
     finalize = AsyncMock()
     with (
-        patch("worker.enqueue_finalize_stopped_job", finalize),
-        patch("worker.release_dead_collection_lock", AsyncMock()),
+        patch.object(startup_steps, "enqueue_finalize_stopped_job", finalize),
+        patch.object(startup_steps, "release_dead_collection_lock", AsyncMock()),
     ):
         mocks = await _run_startup(redis, session)
     return mocks, finalize, redis
@@ -81,8 +85,8 @@ async def test_startup_recovery_falls_back_to_normal_policy_when_finalize_enqueu
 
     job = _stop_job("running")
     with (
-        patch("worker.enqueue_finalize_stopped_job", AsyncMock(side_effect=RuntimeError("queue down"))),
-        patch("worker.release_dead_collection_lock", AsyncMock()),
+        patch.object(startup_steps, "enqueue_finalize_stopped_job", AsyncMock(side_effect=RuntimeError("queue down"))),
+        patch.object(startup_steps, "release_dead_collection_lock", AsyncMock()),
     ):
         assert await _finish_stop_requested(MagicMock(), job) is False
 

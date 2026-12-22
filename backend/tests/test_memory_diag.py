@@ -249,7 +249,7 @@ class TestOomKillAlert:
             "worker.memory.read_container_memory_detail",
             lambda: ContainerMemory(current=limit, anon=180 * 1024 * 1024, peak=limit, limit=limit),
         )
-        monkeypatch.setattr("worker.read_container_oom_kills", lambda: 1)
+        monkeypatch.setattr("worker.memory_monitor.read_container_oom_kills", lambda: 1)
         TestMemoryAlertUsesAnon._quiet_redis(monkeypatch)
         emit = AsyncMock()
         monkeypatch.setattr(events, "emit_safe", emit)
@@ -273,7 +273,7 @@ class TestOomKillAlert:
             "worker.memory.read_container_memory_detail",
             lambda: ContainerMemory(current=limit, anon=180 * 1024 * 1024, peak=limit, limit=limit),
         )
-        monkeypatch.setattr("worker.read_container_oom_kills", lambda: 2)
+        monkeypatch.setattr("worker.memory_monitor.read_container_oom_kills", lambda: 2)
         TestMemoryAlertUsesAnon._quiet_redis(monkeypatch)
         emit = AsyncMock()
         monkeypatch.setattr(events, "emit_safe", emit)
@@ -298,7 +298,7 @@ class TestOomKillAlert:
             "worker.memory.read_container_memory_detail",
             lambda: ContainerMemory(current=limit, anon=180 * 1024 * 1024, peak=limit, limit=limit),
         )
-        monkeypatch.setattr("worker.read_container_oom_kills", lambda: 4)
+        monkeypatch.setattr("worker.memory_monitor.read_container_oom_kills", lambda: 4)
         TestMemoryAlertUsesAnon._quiet_redis(monkeypatch)
         emit = AsyncMock()
         monkeypatch.setattr(events, "emit_safe", emit)
