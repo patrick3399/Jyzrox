@@ -9,6 +9,11 @@ const LEVELS = [
   { value: 0.5, labelKey: 'cleanup.sensitivityWide' },
 ] as const
 
+/** Translation key of a level safe enough to hide without review; the widest one is not. */
+export function bulkLevelKey(minScore: number) {
+  return minScore >= 0.75 ? LEVELS.find((level) => level.value === minScore)?.labelKey : undefined
+}
+
 export const DEFAULT_MIN_SCORE: number = LEVELS[0].value
 const STORAGE_KEY = 'cleanup_min_score'
 

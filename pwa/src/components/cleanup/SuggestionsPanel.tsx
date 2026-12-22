@@ -1,9 +1,10 @@
 'use client'
 
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
-import { ChevronRight, Images } from 'lucide-react'
+import { toast } from 'sonner'
+import { ChevronRight, EyeOff, Images } from 'lucide-react'
 import { EmptyState } from '@/components/EmptyState'
 import { LoadingSpinner } from '@/components/LoadingSpinner'
 import { Pagination } from '@/components/Pagination'
@@ -13,9 +14,26 @@ import { galleryHref } from '@/lib/galleryRoutes'
 import { t } from '@/lib/i18n'
 import { sourceDisplayName } from '@/lib/sourceStyle'
 import type { CleanupGallery } from '@/lib/types'
-import { SensitivitySwitch } from './sensitivity'
+import { BulkHideDialog, type BulkHideTargets } from './BulkHideDialog'
+import { bulkLevelKey, SensitivitySwitch } from './sensitivity'
 
 const PAGE_SIZE = 50
+const COLLECT_SIZE = 200
+
+/** Every gallery with suggestions at this level, not only the page on screen. */
+async function collectAll(minScore: number, level: string): Promise<BulkHideTargets> {
+  // Taken first, so a suggestion that arrives while listing is left alone.
+  const { as_of: asOf } = await api.cleanup.summary(minScore)
+  const galleries = new Map<number, CleanupGallery>()
+  let offset = 0
+  for (;;) {
+    const page = await api.cleanup.galleries({ min_score: minScore, offset, limit: COLLECT_SIZE })
+    for (const item of page.items) galleries.set(item.gallery_id, item)
+    offset += page.items.length
+    if (page.items.length === 0 || offset >= page.total) break
+  }
+  return { asOf, minScore, level, galleries: [...galleries.values()] }
+}
 
 interface SuggestionsPanelProps {
   minScore: number
@@ -41,6 +59,22 @@ export function SuggestionsPanel({
     ([, score, index]) =>
       api.cleanup.galleries({ min_score: score, offset: index * PAGE_SIZE, limit: PAGE_SIZE }),
   )
+
+  const [targets, setTargets] = useState<BulkHideTargets | null>(null)
+  const [collecting, setCollecting] = useState(false)
+  const levelKey = bulkLevelKey(minScore)
+
+  const hideAll = async (level: string) => {
+    setCollecting(true)
+    try {
+      const all = await collectAll(minScore, level)
+      if (all.galleries.length > 0) setTargets(all)
+    } catch {
+      toast.error(t('common.failedToLoad'))
+    } finally {
+      setCollecting(false)
+    }
+  }
 
   // Deciding galleries can leave the current page past the end of the list.
   useEffect(() => {
@@ -80,6 +114,16 @@ export function SuggestionsPanel({
         </div>
       ) : (
         <>
+          {levelKey && (
+            <Button
+              className="min-h-11 w-full sm:w-auto"
+              disabled={collecting}
+              onClick={() => void hideAll(t(levelKey))}
+            >
+              <EyeOff size={16} aria-hidden />
+              {collecting ? t('common.loading') : t('cleanup.bulkButton', { level: t(levelKey) })}
+            </Button>
+          )}
           <ul className="divide-y divide-vault-border overflow-hidden rounded-xl border border-vault-border bg-vault-card">
             {data.items.map((gallery) => (
               <li key={gallery.gallery_id} className="flex items-stretch">
@@ -117,6 +161,8 @@ export function SuggestionsPanel({
           <Pagination page={page} total={data.total} pageSize={PAGE_SIZE} onChange={onPageChange} />
         </>
       )}
+
+      {targets && <BulkHideDialog targets={targets} onClose={() => setTargets(null)} />}
     </div>
   )
 }

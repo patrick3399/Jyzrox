@@ -21,8 +21,22 @@ export const cleanup = {
   images: (galleryId: number, params: { min_score: number; limit: number }) =>
     apiFetch<CleanupImageList>(`/api/cleanup/galleries/${galleryId}/images${qs(params)}`),
 
+  imageIds: (galleryId: number, min_score: number) =>
+    apiFetch<{ image_ids: number[] }>(
+      `/api/cleanup/galleries/${galleryId}/image-ids${qs({ min_score })}`,
+    ),
+
   decide: (galleryId: number, body: { hide_ids: number[]; keep_ids: number[] }) =>
     apiFetch<CleanupDecideResult>(`/api/cleanup/galleries/${galleryId}/decide`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  hideSuggested: (
+    galleryId: number,
+    body: { min_score: number; suggested_before: string; except_ids: number[] },
+  ) =>
+    apiFetch<{ hidden_ids: number[] }>(`/api/cleanup/galleries/${galleryId}/hide-suggested`, {
       method: 'POST',
       body: JSON.stringify(body),
     }),

@@ -2748,6 +2748,16 @@ const zhCN: Record<string, string> = {
   'cleanup.sensitivityMedium': '适中',
   'cleanup.sensitivityWide': '宽松',
   'cleanup.suggestedSummary': '{galleries} 个图库，共 {images} 张',
+  'cleanup.bulkButton': '全部隐藏（{level}以上）',
+  'cleanup.bulkTitle': '隐藏所有建议的图片',
+  'cleanup.bulkScope': '等级：{level}以上。图库 {galleries} 个，图片 {images} 张。',
+  'cleanup.bulkNote':
+    '只会隐藏，不会删除文件。完成后可以在这里全部撤销；关闭窗口后，要到各图库还原。',
+  'cleanup.bulkConfirm': '隐藏 {count} 张',
+  'cleanup.bulkResult': '已隐藏 {count} 张。',
+  'cleanup.bulkUndo': '全部撤销',
+  'cleanup.bulkUndoing': '撤销中…',
+  'cleanup.bulkUndone': '已还原 {count} 张。',
   'cleanup.noSuggestions': '目前没有建议',
   'cleanup.noSuggestionsHint':
     '建议由外部程序通过“隐藏建议”类型的 API Token 提供。可到设置的 API Token 页面创建。',

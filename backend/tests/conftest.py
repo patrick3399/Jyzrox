@@ -699,7 +699,8 @@ _SQLITE_SCHEMA = [
         reason TEXT,
         provider TEXT NOT NULL,
         created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        hidden_in_bulk BOOLEAN NOT NULL DEFAULT 0
     )
     """,
     """

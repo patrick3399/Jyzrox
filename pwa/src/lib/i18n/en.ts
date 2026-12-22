@@ -2839,6 +2839,16 @@ const en: Record<string, string> = {
   'cleanup.sensitivityMedium': 'Medium',
   'cleanup.sensitivityWide': 'Wide',
   'cleanup.suggestedSummary': '{images} images in {galleries} galleries',
+  'cleanup.bulkButton': 'Hide all ({level})',
+  'cleanup.bulkTitle': 'Hide all suggested images',
+  'cleanup.bulkScope': 'Level: {level}. Galleries: {galleries}. Images: {images}.',
+  'cleanup.bulkNote':
+    'This only hides images; no file is deleted. You can undo everything here when it finishes. After you close this window, restore images from their gallery.',
+  'cleanup.bulkConfirm': 'Hide {count} image(s)',
+  'cleanup.bulkResult': 'Hidden: {count} image(s).',
+  'cleanup.bulkUndo': 'Undo all',
+  'cleanup.bulkUndoing': 'Undoing…',
+  'cleanup.bulkUndone': 'Restored: {count} image(s).',
   'cleanup.noSuggestions': 'No suggestions',
   'cleanup.noSuggestionsHint':
     'An outside program supplies suggestions through an API token of type "suggestions". Create one under Settings, API tokens.',

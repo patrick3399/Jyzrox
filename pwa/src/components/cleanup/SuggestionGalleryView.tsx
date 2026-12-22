@@ -5,9 +5,10 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import useSWR from 'swr'
 import { toast } from 'sonner'
+import { Images } from 'lucide-react'
 import { BackButton } from '@/components/BackButton'
 import { LoadingSpinner } from '@/components/LoadingSpinner'
-import { Button, buttonVariants } from '@/components/ui/button'
+import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api'
 import { invalidateAfterCleanup } from '@/lib/cleanupCache'
 import { loadKept, saveKept } from '@/lib/cleanupKept'
@@ -133,21 +134,24 @@ export function SuggestionGalleryView({
   return (
     <div className="space-y-3">
       <BackButton fallback="/cleanup" />
-      <div className="flex items-center gap-3">
-        <div className="min-w-0 flex-1">
-          <h2 className="truncate text-base font-semibold text-vault-text">
-            {info ? info.title || info.source_id : t('cleanup.untitledGallery', { id: galleryId })}
-          </h2>
-          <p className="text-xs text-vault-text-muted">{t('cleanup.tileHint')}</p>
-        </div>
-        {info && (
-          <Link
-            href={galleryHref(info.source, info.source_id)}
-            className={buttonVariants({ className: 'min-h-11 shrink-0' })}
-          >
-            {t('reader.viewGallery')}
-          </Link>
-        )}
+      <div>
+        <h2 className="text-base font-semibold text-vault-text">
+          {info ? (
+            <Link
+              href={galleryHref(info.source, info.source_id)}
+              title={t('reader.viewGallery')}
+              className="group inline-flex min-h-11 max-w-full items-center gap-2 rounded focus-visible:outline-2 focus-visible:outline-vault-accent"
+            >
+              <span className="truncate underline decoration-vault-text-muted underline-offset-4 group-hover:decoration-vault-text">
+                {info.title || info.source_id}
+              </span>
+              <Images size={18} aria-hidden className="shrink-0 text-vault-text-muted" />
+            </Link>
+          ) : (
+            t('cleanup.untitledGallery', { id: galleryId })
+          )}
+        </h2>
+        <p className="text-xs text-vault-text-muted">{t('cleanup.tileHint')}</p>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SensitivitySwitch value={minScore} onChange={onMinScoreChange} disabled={busy} />

@@ -2797,6 +2797,16 @@ const ko: Record<string, string> = {
   'cleanup.sensitivityMedium': '보통',
   'cleanup.sensitivityWide': '넓게',
   'cleanup.suggestedSummary': '갤러리 {galleries}개에 이미지 {images}장',
+  'cleanup.bulkButton': '모두 숨기기({level} 이상)',
+  'cleanup.bulkTitle': '제안된 이미지 모두 숨기기',
+  'cleanup.bulkScope': '단계: {level} 이상. 갤러리 {galleries}개, 이미지 {images}장.',
+  'cleanup.bulkNote':
+    '숨기기만 하며 파일은 삭제하지 않습니다. 완료 후 여기에서 모두 되돌릴 수 있습니다. 창을 닫은 뒤에는 각 갤러리에서 복원하세요.',
+  'cleanup.bulkConfirm': '{count}장 숨기기',
+  'cleanup.bulkResult': '{count}장을 숨겼습니다.',
+  'cleanup.bulkUndo': '모두 되돌리기',
+  'cleanup.bulkUndoing': '되돌리는 중…',
+  'cleanup.bulkUndone': '{count}장을 복원했습니다.',
   'cleanup.noSuggestions': '제안이 없습니다',
   'cleanup.noSuggestionsHint':
     '제안은 외부 프로그램이 "숨김 제안" 유형의 API Token으로 보냅니다. 설정의 API Token 페이지에서 만들 수 있습니다.',

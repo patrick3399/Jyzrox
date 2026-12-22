@@ -26,6 +26,7 @@ vi.mock('@/lib/api', () => ({
       images: vi.fn(),
       decide: vi.fn(),
       undo: vi.fn(),
+      hideSuggested: vi.fn(),
       hidden: vi.fn(),
     },
     explorer: { purgeImages: vi.fn() },
@@ -221,13 +222,10 @@ describe('clean-up page: suggestions', () => {
     expect(await screen.findByText(/API token of type "suggestions"/)).toBeInTheDocument()
   })
 
-  it('links to the gallery when only the id in the URL is known', async () => {
+  it('makes the gallery name a link when only the id in the URL is known', async () => {
     renderPage()
-    expect(await screen.findByRole('link', { name: /^view gallery$/i })).toHaveAttribute(
-      'href',
-      galleryUrl,
-    )
-    expect(screen.getByRole('heading', { name: 'Gallery 7' })).toBeInTheDocument()
+    const heading = await screen.findByRole('heading', { name: 'Gallery 7' })
+    expect(within(heading).getByRole('link')).toHaveAttribute('href', galleryUrl)
   })
 
   it('keeps unsent choices when the user looks at the gallery and comes back', async () => {
@@ -273,6 +271,86 @@ describe('clean-up page: suggestions', () => {
     expect(api.cleanup.images).not.toHaveBeenCalled()
     expect(api.cleanup.summary).not.toHaveBeenCalled()
     expect(screen.queryByTestId('suggestion-tile')).not.toBeInTheDocument()
+  })
+})
+
+describe('clean-up page: hide all', () => {
+  const listed = [7, 8, 9].map((id) => ({ ...gallery, gallery_id: id, title: `G${id}`, count: 1 }))
+
+  beforeEach(() => {
+    vi.mocked(api.cleanup.galleries).mockImplementation(async ({ offset, limit }) =>
+      // Two pages, whatever the page size, so a run over one page only is noticed.
+      limit === 200
+        ? { total: 3, items: offset === 0 ? listed.slice(0, 2) : listed.slice(2) }
+        : { total: 3, items: listed },
+    )
+    vi.mocked(api.cleanup.hideSuggested).mockImplementation(async (id) => ({
+      hidden_ids: [id * 10],
+    }))
+  })
+
+  const open = async (level = 'Strict') => {
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: `Hide all (${level})` }))
+    return await screen.findByRole('dialog')
+  }
+
+  it('hides nothing before the confirmation', async () => {
+    const dialog = await open()
+    expect(within(dialog).getByText('Level: Strict. Galleries: 3. Images: 3.')).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(api.cleanup.hideSuggested).not.toHaveBeenCalled()
+  })
+
+  it('hides every gallery at the chosen level, spares unsent keeps, continues past a failure', async () => {
+    localStorage.setItem('cleanup_min_score', '0.75')
+    sessionStorage.setItem('cleanup_kept:9', '[91]')
+    vi.mocked(api.cleanup.hideSuggested).mockRejectedValueOnce(new Error('locked'))
+    const dialog = await open('Medium')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Hide 3 image(s)' }))
+    await within(dialog).findByText('Finished')
+    const body = { min_score: 0.75, suggested_before: 'T0', except_ids: [] }
+    expect(vi.mocked(api.cleanup.hideSuggested).mock.calls).toEqual([
+      [7, body],
+      [8, body],
+      [9, { ...body, except_ids: [91] }],
+    ])
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('G7: locked')
+    expect(within(dialog).getByText('Hidden: 2 image(s).')).toBeInTheDocument()
+  })
+
+  it('stops before the next gallery and undoes only what was hidden', async () => {
+    let finish: (value: { hidden_ids: number[] }) => void = () => {}
+    vi.mocked(api.cleanup.hideSuggested).mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    vi.mocked(api.cleanup.undo).mockResolvedValue({ restored: 1000, unkept: 0, remaining_pages: 0 })
+    const dialog = await open()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Hide 3 image(s)' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Stop' }))
+    const ids = Array.from({ length: 1500 }, (_, index) => index + 1)
+    finish({ hidden_ids: ids })
+    await within(dialog).findByText('Stopped')
+    expect(api.cleanup.hideSuggested).toHaveBeenCalledTimes(1)
+    expect(within(dialog).getByText('2 galleries were not processed.')).toBeInTheDocument()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Undo all' }))
+    await within(dialog).findByText('Finished')
+    // The server accepts 1000 ids per request.
+    expect(vi.mocked(api.cleanup.undo).mock.calls).toEqual([
+      [7, { restore_ids: ids.slice(0, 1000), unkeep_ids: [] }],
+      [7, { restore_ids: ids.slice(1000), unkeep_ids: [] }],
+    ])
+    expect(within(dialog).queryByRole('button', { name: 'Undo all' })).not.toBeInTheDocument()
+  })
+
+  it('is not offered at the widest level, where many suggestions are wrong', async () => {
+    localStorage.setItem('cleanup_min_score', '0.5')
+    renderPage()
+    await screen.findByRole('link', { name: 'View Gallery G7' })
+    expect(screen.queryByRole('button', { name: /^Hide all/ })).not.toBeInTheDocument()
   })
 })
 

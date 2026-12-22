@@ -296,6 +296,8 @@ CREATE TABLE IF NOT EXISTS hide_suggestions (
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_hide_suggestions_score ON hide_suggestions (score DESC, image_id);
+-- Migration 0043
+ALTER TABLE hide_suggestions ADD COLUMN IF NOT EXISTS hidden_in_bulk BOOLEAN NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS image_keeps (
     image_id    BIGINT PRIMARY KEY REFERENCES images(id) ON DELETE CASCADE,
     blob_sha256 TEXT NOT NULL,

@@ -2752,6 +2752,16 @@ const zhTW: Record<string, string> = {
   'cleanup.sensitivityMedium': '適中',
   'cleanup.sensitivityWide': '寬鬆',
   'cleanup.suggestedSummary': '{galleries} 個圖庫，共 {images} 張',
+  'cleanup.bulkButton': '全部隱藏（{level}以上）',
+  'cleanup.bulkTitle': '隱藏所有建議的圖片',
+  'cleanup.bulkScope': '等級：{level}以上。圖庫 {galleries} 個，圖片 {images} 張。',
+  'cleanup.bulkNote':
+    '只會隱藏，不會刪除檔案。完成後可以在這裡全部復原；關閉視窗後，要到各圖庫還原。',
+  'cleanup.bulkConfirm': '隱藏 {count} 張',
+  'cleanup.bulkResult': '已隱藏 {count} 張。',
+  'cleanup.bulkUndo': '全部復原',
+  'cleanup.bulkUndoing': '復原中…',
+  'cleanup.bulkUndone': '已復原 {count} 張。',
   'cleanup.noSuggestions': '目前沒有建議',
   'cleanup.noSuggestionsHint':
     '建議是由外部程式透過「隱藏建議」類型的 API Token 提供的。可到設定的 API Token 頁面建立。',

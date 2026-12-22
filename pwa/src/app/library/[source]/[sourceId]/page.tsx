@@ -28,6 +28,8 @@ import { SubscribeAccountDialog } from '@/components/library/SubscribeAccountDia
 import { GalleryActionsSheet, type GalleryAction } from '@/components/library/GalleryActionsSheet'
 import { RepairGalleryDialog } from '@/components/download/DownloadActionDialogs'
 import { useProfile } from '@/hooks/useProfile'
+import { useCleanupMarks } from '@/hooks/useCleanupMarks'
+import { CleanupMark } from '@/components/cleanup/CleanupMark'
 import { AppImage } from '@/components/AppImage'
 import { MediaBadge } from '@/components/MediaBadge'
 import type { GalleryImage } from '@/lib/types'
@@ -50,6 +52,7 @@ import {
   ExternalLink,
   Users,
   Trash2,
+  Eraser,
 } from 'lucide-react'
 import { SimilarImagesPanel } from '@/components/SimilarImagesPanel'
 import { LazySauceNaoModal } from '@/components/LazyDialogs'
@@ -149,6 +152,7 @@ function GalleryDetailPageInner() {
     loadMore: loadMoreImages,
     mutate: mutateImages,
   } = useInfiniteGalleryImages(source, sourceId, { limit: 120 })
+  const { markedIds, refreshMarks } = useCleanupMarks(gallery?.id, canEdit)
   useLinkGallerySync(gallery, () => {
     void mutateGallery()
     void mutateImages()
@@ -718,6 +722,7 @@ function GalleryDetailPageInner() {
               toast.success(t('library.hiddenRestored'))
               mutateGallery()
               mutateImages()
+              void refreshMarks()
               fetchHidden()
             } catch {
               toast.error(t('library.restoreFailed'))
@@ -727,6 +732,7 @@ function GalleryDetailPageInner() {
       })
       mutateGallery()
       mutateImages()
+      void refreshMarks()
       fetchExcluded()
       fetchHidden()
     } catch {
@@ -791,6 +797,7 @@ function GalleryDetailPageInner() {
       setHiddenImages((prev) => prev.filter((img) => img.id !== imageId))
       mutateGallery()
       mutateImages()
+      void refreshMarks()
     } catch {
       toast.error(t('library.restoreFailed'))
     } finally {
@@ -881,6 +888,7 @@ function GalleryDetailPageInner() {
               toast.success(t('library.hiddenRestored'))
               mutateGallery()
               mutateImages()
+              void refreshMarks()
               fetchHidden()
             } catch {
               toast.error(t('library.restoreFailed'))
@@ -890,12 +898,22 @@ function GalleryDetailPageInner() {
       })
       mutateGallery()
       mutateImages()
+      void refreshMarks()
       fetchExcluded()
       fetchHidden()
     } catch {
       toast.error(t('common.error'))
     }
-  }, [imageMenu, source, sourceId, mutateGallery, mutateImages, fetchExcluded, fetchHidden])
+  }, [
+    imageMenu,
+    source,
+    sourceId,
+    mutateGallery,
+    mutateImages,
+    refreshMarks,
+    fetchExcluded,
+    fetchHidden,
+  ])
 
   if (galleryLoading) {
     return (
@@ -956,6 +974,17 @@ function GalleryDetailPageInner() {
         ]
       : [],
     subscriptionActions.actions,
+    markedIds.size > 0
+      ? [
+          {
+            id: 'cleanup',
+            label: t('cleanup.title'),
+            description: t('cleanup.galleryCount', { count: markedIds.size }),
+            icon: Eraser,
+            href: `/cleanup?gallery=${gallery.id}`,
+          },
+        ]
+      : [],
     canEdit
       ? [
           { id: 'share', label: t('library.share'), icon: Share2, onSelect: handleShare },
@@ -1597,6 +1626,7 @@ function GalleryDetailPageInner() {
                       </ThumbPlaceholder>
                     )}
                     {/* Absolute: the grid uses fixed row heights. */}
+                    {markedIds.has(image.id) && <CleanupMark />}
                     <div className="absolute bottom-1 left-1 pointer-events-none">
                       <MediaBadge mediaType={image.media_type} duration={image.duration} />
                     </div>

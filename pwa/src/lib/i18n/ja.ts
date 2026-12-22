@@ -2827,6 +2827,16 @@ const ja: Record<string, string> = {
   'cleanup.sensitivityMedium': '標準',
   'cleanup.sensitivityWide': '広め',
   'cleanup.suggestedSummary': '{galleries} 件のギャラリーに {images} 枚',
+  'cleanup.bulkButton': 'すべて非表示（{level}以上）',
+  'cleanup.bulkTitle': '提案された画像をすべて非表示',
+  'cleanup.bulkScope': 'レベル：{level}以上。ギャラリー {galleries} 件、画像 {images} 枚。',
+  'cleanup.bulkNote':
+    '非表示にするだけで、ファイルは削除しません。完了後はここですべて元に戻せます。閉じた後は各ギャラリーで復元してください。',
+  'cleanup.bulkConfirm': '{count} 枚を非表示',
+  'cleanup.bulkResult': '{count} 枚を非表示にしました。',
+  'cleanup.bulkUndo': 'すべて元に戻す',
+  'cleanup.bulkUndoing': '元に戻しています…',
+  'cleanup.bulkUndone': '{count} 枚を復元しました。',
   'cleanup.noSuggestions': '提案はありません',
   'cleanup.noSuggestionsHint':
     '提案は外部プログラムが「非表示提案」タイプの API Token を使って送ります。設定の API Token ページで作成できます。',

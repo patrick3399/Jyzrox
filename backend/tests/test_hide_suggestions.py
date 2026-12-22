@@ -388,6 +388,93 @@ async def test_gallery_images_order_by_score_and_hide_existence(suggested, make_
     assert statuses == {PRIVATE: 404, READONLY: 403, TRASHED: 404, 999: 404}
 
 
+async def test_gallery_image_ids_mark_only_open_suggestions_of_editable_galleries(suggested, make_client):
+    async with make_client(user_id=2) as ac:
+
+        async def ids(gid, query=""):
+            return (await ac.get(f"/api/cleanup/galleries/{gid}/image-ids{query}")).json()["image_ids"]
+
+        assert await ids(MINE) == [101, 102]
+        assert await ids(MINE, "?min_score=0.5") == [101, 102, 103]
+        for gid in (*HIDDEN_FROM_MEMBER, 999):
+            assert await ids(gid) == []
+        await ac.post(f"/api/cleanup/galleries/{MINE}/decide", json={"hide_ids": [101], "keep_ids": [102]})
+        assert await ids(MINE, "?min_score=0.5") == [103]
+
+
+async def test_decide_and_undo_tell_open_gallery_pages_only_when_visibility_changed(suggested, make_client):
+    with patch("routers.cleanup.emit_safe", new_callable=AsyncMock) as emit:
+        async with make_client(user_id=2) as ac:
+            url = f"/api/cleanup/galleries/{MINE}"
+            await ac.post(f"{url}/decide", json={"keep_ids": [102]})
+            await ac.post(f"{url}/undo", json={"unkeep_ids": [102]})
+            assert emit.await_count == 0
+            await ac.post(f"{url}/decide", json={"hide_ids": [101]})
+            await ac.post(f"{url}/undo", json={"restore_ids": [101]})
+    assert [(c.args[0], c.kwargs["resource_id"]) for c in emit.await_args_list] == [("gallery.updated", MINE)] * 2
+
+
+_NOW = "2100-01-01T00:00:00+00:00"
+
+
+async def _hide_all(ac, gid=MINE, **body):
+    return await ac.post(
+        f"/api/cleanup/galleries/{gid}/hide-suggested", json={"min_score": 0.9, "suggested_before": _NOW, **body}
+    )
+
+
+async def test_hide_all_hides_shown_level_only_and_undo_proposes_again(suggested, make_client, ext_client):
+    headers = await _token(suggested)
+
+    async def decisions():
+        body = (await ext_client.get(f"{_BASE}/suggestions/images?limit=3", headers=headers)).json()
+        return [i["decision"] for i in body["items"]]
+
+    async with make_client(user_id=2) as ac:
+        assert (await _hide_all(ac, suggested_before="2000-01-01T00:00:00Z")).json() == {"hidden_ids": []}
+        assert (await _hide_all(ac, except_ids=[102])).json() == {"hidden_ids": [101]}
+        assert (await _hide_all(ac)).json() == {"hidden_ids": [102]}
+        assert (await _hide_all(ac)).json() == {"hidden_ids": []}
+        assert await decisions() == ["bulk_hidden", "bulk_hidden", "undecided"]
+        # A provider that scored the image before the hide cannot remove the mark.
+        await _post(ext_client, headers, (101, None))
+        assert (await decisions())[0] == "bulk_hidden"
+        await ac.post(f"/api/cleanup/galleries/{MINE}/undo", json={"restore_ids": [101, 102]})
+        assert await decisions() == ["undecided"] * 3
+        assert (await ac.get(f"/api/cleanup/galleries/{MINE}/image-ids")).json() == {"image_ids": [101, 102]}
+    assert await _rows(suggested, "SELECT * FROM image_keeps") == []
+
+
+@pytest.mark.parametrize("batch", [False, True])
+async def test_image_restored_from_the_gallery_after_hide_all_is_not_hidden_again(suggested, make_client, batch):
+    async with make_client(user_id=2) as ac:
+        await _hide_all(ac)
+        if batch:
+            url, body = "/api/library/galleries/instagram/g10/images/restore-batch", {"image_ids": [102]}
+        else:
+            url, body = "/api/library/images/102/restore", None
+        assert (await ac.post(url, json=body)).status_code == 200
+        assert (await _hide_all(ac)).json() == {"hidden_ids": []}
+    assert await _rows(suggested, "SELECT image_id, user_id FROM image_keeps") == [(102, 2)]
+
+
+async def test_restoring_a_reviewed_hide_from_the_gallery_records_no_keep(suggested, make_client):
+    async with make_client(user_id=2) as ac:
+        await ac.post(f"/api/cleanup/galleries/{MINE}/decide", json={"hide_ids": [101]})
+        await ac.post("/api/library/images/101/restore")
+    assert await _rows(suggested, "SELECT * FROM image_keeps") == []
+
+
+async def test_hide_all_refuses_galleries_the_user_may_not_edit(suggested, make_client):
+    async with make_client(user_id=2) as ac:
+        statuses = {gid: (await _hide_all(ac, gid)).status_code for gid in HIDDEN_FROM_MEMBER}
+        assert (await _hide_all(ac, suggested_before="2026-01-01T00:00:00")).status_code == 422
+    assert statuses == {PRIVATE: 404, READONLY: 403, TRASHED: 404}
+    async with make_client(user_id=4, role="viewer") as ac:
+        assert (await _hide_all(ac)).status_code == 403
+    assert await _rows(suggested, "SELECT count(*) FROM images WHERE visibility <> 'active'") == [(0,)]
+
+
 async def test_kept_image_is_proposed_again_only_after_its_content_changes(suggested, make_client):
     async def proposed(ac):
         body = (await ac.get(f"/api/cleanup/galleries/{MINE}/images?min_score=0.5")).json()
@@ -461,7 +548,7 @@ async def test_decide_rejects_empty_overlapping_or_oversized_bodies(suggested, m
 
 
 @pytest.mark.parametrize(
-    "path", ["/summary", "/galleries", f"/galleries/{MINE}/images", "/hidden"]
+    "path", ["/summary", "/galleries", f"/galleries/{MINE}/images", f"/galleries/{MINE}/image-ids", "/hidden"]
 )  # POSTs share the same dependency
 async def test_viewer_cannot_use_the_cleanup_api(data, make_client, path):
     async with make_client(user_id=4, role="viewer") as ac:

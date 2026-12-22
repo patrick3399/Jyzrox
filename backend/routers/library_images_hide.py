@@ -12,6 +12,7 @@ from db.models import (
     Gallery,
     Image,
 )
+from services.hide_suggestions import keep_restored_bulk_images
 from services.library_helpers import check_write_access as _check_write_access
 from services.library_helpers import get_or_404_by_source as _get_or_404_by_source
 from services.library_image_visibility import hide_image_row as _hide_image_row
@@ -104,6 +105,7 @@ async def restore_hidden_image(
     gallery = img.gallery
     _check_write_access(auth, gallery)
     remaining_pages = await _restore_image_row(db, gallery, img)
+    await keep_restored_bulk_images(db, auth, [img])
     await db.commit()
     return {"status": "ok", "remaining_pages": remaining_pages}
 
@@ -172,5 +174,6 @@ async def restore_images_batch(
         .all()
     )
     remaining_pages = await _restore_image_rows(db, gallery, list(images))
+    await keep_restored_bulk_images(db, auth, list(images))
     await db.commit()
     return {"status": "ok", "restored": len(images), "remaining_pages": remaining_pages}

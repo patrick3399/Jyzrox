@@ -177,6 +177,8 @@ class HideSuggestion(Base):
     provider: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    # Hidden by "hide all": nobody looked at the image, so it proves nothing to a provider.
+    hidden_in_bulk: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
 
 
 class ImageKeep(Base):

@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import REAL, and_, case, cast, delete, exists, func, literal, or_, select
+from sqlalchemy import REAL, and_, case, cast, delete, exists, func, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -71,6 +71,7 @@ async def list_decisions(db: AsyncSession, auth: dict, *, after_id: int, limit: 
             ImageKeep.image_id.label("kept_id"),
             ImageKeep.decided_at,
             HideSuggestion.image_id.label("suggested_id"),
+            HideSuggestion.hidden_in_bulk,
         )
         .join(Gallery, Gallery.id == Image.gallery_id)
         .join(Blob, Blob.sha256 == Image.blob_sha256)
@@ -87,7 +88,7 @@ async def list_decisions(db: AsyncSession, auth: dict, *, after_id: int, limit: 
     items = []
     for row in rows[:limit]:
         if row.visibility == _HIDDEN:
-            decision, decided_at = "hidden", row.hidden_at
+            decision, decided_at = "bulk_hidden" if row.hidden_in_bulk else "hidden", row.hidden_at
         elif row.kept_id is not None:
             decision, decided_at = "kept", row.decided_at
         else:
@@ -177,7 +178,8 @@ async def apply_suggestions(db: AsyncSession, auth: dict, provider: str, items: 
             (
                 await db.execute(
                     delete(HideSuggestion)
-                    .where(HideSuggestion.image_id.in_(withdrawals))
+                    # The mark of a bulk hide must outlive a provider that scored the image earlier.
+                    .where(HideSuggestion.image_id.in_(withdrawals), ~HideSuggestion.hidden_in_bulk)
                     .returning(HideSuggestion.image_id)
                 )
             ).all()
@@ -268,6 +270,12 @@ async def load_editable_gallery(db: AsyncSession, gallery_id: int, auth: dict) -
     return gallery
 
 
+async def suggested_image_ids(db: AsyncSession, auth: dict, gallery_id: int, min_score: float) -> dict:
+    """Ids only, to mark images on the gallery page. Empty when the gallery is not editable."""
+    ids = await db.scalars(_proposed(select(Image.id), auth, min_score).where(Image.gallery_id == gallery_id))
+    return {"image_ids": sorted(ids)}
+
+
 async def suggested_images(db: AsyncSession, auth: dict, gallery_id: int, min_score: float, *, limit: int) -> dict:
     gallery = await load_editable_gallery(db, gallery_id, auth)
     total = (
@@ -353,6 +361,70 @@ async def decide(db: AsyncSession, auth: dict, gallery_id: int, hide_ids: list[i
     return {"hidden_ids": hidden_ids, "kept_ids": kept_ids, "remaining_pages": remaining}
 
 
+async def hide_suggested(
+    db: AsyncSession,
+    auth: dict,
+    gallery_id: int,
+    *,
+    min_score: float,
+    suggested_before: datetime,
+    except_ids: list[int],
+) -> dict:
+    """Hide every open suggestion of one gallery without review ("hide all").
+
+    ``suggested_before`` limits it to what the user was shown. The rows are
+    marked, so providers do not learn from them and a later restore counts as
+    a decision to keep (``keep_restored_bulk_images``).
+    """
+    gallery = await load_editable_gallery(db, gallery_id, auth)
+    stmt = _proposed(select(Image), auth, min_score).where(
+        Image.gallery_id == gallery.id, HideSuggestion.updated_at <= suggested_before
+    )
+    if except_ids:
+        stmt = stmt.where(Image.id.not_in(except_ids))
+    images = list((await db.scalars(stmt.order_by(Image.id))).all())
+    hidden_ids = [img.id for img in images]
+    if images:
+        await hide_image_rows(db, gallery, images)
+        await db.execute(
+            update(HideSuggestion)
+            .where(HideSuggestion.image_id.in_(hidden_ids))
+            .values(hidden_in_bulk=True)
+            .execution_options(synchronize_session=False)
+        )
+    await db.commit()
+    return {"hidden_ids": hidden_ids}
+
+
+async def _clear_bulk_marks(db: AsyncSession, image_ids: list[int]) -> list[int]:
+    return list(
+        (
+            await db.scalars(
+                update(HideSuggestion)
+                .where(HideSuggestion.image_id.in_(image_ids), HideSuggestion.hidden_in_bulk)
+                .values(hidden_in_bulk=False)
+                .returning(HideSuggestion.image_id)
+                .execution_options(synchronize_session=False)
+            )
+        ).all()
+    )
+
+
+async def keep_restored_bulk_images(db: AsyncSession, auth: dict, images: list[Image]) -> None:
+    """The user restored single images of a "hide all": do not propose them again. Does not commit."""
+    shas = {img.id: img.blob_sha256 for img in images if img.blob_sha256 is not None}
+    if not shas:
+        return
+    marked = await _clear_bulk_marks(db, list(shas))
+    if marked:
+        now = datetime.now(UTC)
+        rows = [
+            {"image_id": i, "blob_sha256": shas[i], "user_id": auth["user_id"], "decided_at": now}
+            for i in sorted(marked)
+        ]
+        await db.execute(_upsert(db, ImageKeep, rows, ("blob_sha256", "user_id", "decided_at")))
+
+
 async def undo(db: AsyncSession, auth: dict, gallery_id: int, restore_ids: list[int], unkeep_ids: list[int]) -> dict:
     """Restore hidden images and forget keeps, in one transaction."""
     gallery = await load_editable_gallery(db, gallery_id, auth)
@@ -384,6 +456,8 @@ async def undo(db: AsyncSession, auth: dict, gallery_id: int, restore_ids: list[
         .all()
     )
     remaining = await restore_image_rows(db, gallery, list(images))
+    if images:
+        await _clear_bulk_marks(db, [img.id for img in images])
     await db.commit()
     return {"restored": len(images), "unkept": unkept, "remaining_pages": remaining}
 
