@@ -29,6 +29,7 @@ import { GalleryActionsSheet, type GalleryAction } from '@/components/library/Ga
 import { RepairGalleryDialog } from '@/components/download/DownloadActionDialogs'
 import { useProfile } from '@/hooks/useProfile'
 import { AppImage } from '@/components/AppImage'
+import { MediaBadge } from '@/components/MediaBadge'
 import type { GalleryImage } from '@/lib/types'
 import { ImageContextMenu } from '@/components/Reader/ImageContextMenu'
 import { useLongPress } from '@/hooks/useLongPress'
@@ -1251,7 +1252,7 @@ function GalleryDetailPageInner() {
           <div className="col-span-2 md:col-span-1 md:col-start-2">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm md:grid md:grid-cols-3 md:items-start">
               {[
-                { labelKey: 'library.metaSource', value: gallery.source },
+                { labelKey: 'library.metaSource', value: sourceDisplayName(gallery.source) },
                 { labelKey: 'library.metaLanguage', value: gallery.language || 'N/A' },
                 {
                   labelKey: 'library.metaPages',
@@ -1595,6 +1596,10 @@ function GalleryDetailPageInner() {
                         {image.page_num}
                       </ThumbPlaceholder>
                     )}
+                    {/* Absolute: the grid uses fixed row heights. */}
+                    <div className="absolute bottom-1 left-1 pointer-events-none">
+                      <MediaBadge mediaType={image.media_type} duration={image.duration} />
+                    </div>
                     {isSelected && (
                       <div className="absolute top-1 right-1 w-5 h-5 bg-red-500 rounded-full flex items-center justify-center">
                         <svg

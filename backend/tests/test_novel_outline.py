@@ -71,6 +71,13 @@ def test_empty_outline_yields_no_nodes():
     assert parse_outline("# 大綱\n\n還沒開始寫。\n") == []
 
 
+def test_season_heading_links_like_a_chapter_and_chapter_number_wins_when_both():
+    nodes = parse_outline("### 第02季·夢境\n\n### 第1季 第07章·門\n")
+    assert [n["chapter_no"] for n in nodes] == [2, 7]
+    linked = link_chapters(nodes, [{"path": "作品A/02.md"}, {"path": "作品A/07.md"}])
+    assert [n["chapter_path"] for n in linked] == ["作品A/02.md", "作品A/07.md"]
+
+
 def test_link_chapters_matches_by_number_not_by_title():
     nodes = [n for n in parse_outline(_HEADING_OUTLINE) if n["level"] == 3]
     linked = link_chapters(nodes, [{"path": "作品A/07.md"}, {"path": "作品A/09.md"}])

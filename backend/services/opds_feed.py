@@ -11,6 +11,7 @@ from core.database import async_session
 from core.gallery_helpers import build_cover_sha_map
 from db.models import Gallery, Image
 from services.cas import thumb_url as cas_thumb_url
+from services.library_helpers import account_gallery_title, artist_display_name
 
 ATOM_NS = "http://www.w3.org/2005/Atom"
 OPDS_NS = "http://opds-spec.org/2010/catalog"
@@ -103,7 +104,7 @@ def gallery_entry(gallery: Gallery, cover_thumb: str | None, request: Request, p
 
     author = ET.SubElement(entry, f"{{{ATOM_NS}}}author")
     name_el = ET.SubElement(author, f"{{{ATOM_NS}}}name")
-    name_el.text = gallery.uploader or "Unknown"
+    name_el.text = artist_display_name(gallery.artist_id, gallery.uploader, account_gallery_title(gallery)) or "Unknown"
 
     # Subsection link to gallery page list
     sub_link = ET.SubElement(entry, f"{{{ATOM_NS}}}link")

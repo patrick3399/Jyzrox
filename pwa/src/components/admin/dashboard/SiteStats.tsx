@@ -2,6 +2,7 @@
 
 import { Activity, Zap, HardDrive, CheckCircle2, Loader2 } from 'lucide-react'
 import { t } from '@/lib/i18n'
+import { sourceDisplayName } from '@/lib/sourceStyle'
 import type { DashboardSiteStats } from '@/lib/types'
 import { formatMs, getSiteStatus } from '@/components/admin/dashboard/helpers'
 
@@ -106,7 +107,9 @@ export function SiteTable({ siteStats }: { siteStats: Record<string, DashboardSi
                 stats.semaphore.max > 0 ? (stats.semaphore.used / stats.semaphore.max) * 100 : 0
               return (
                 <tr key={site} className="hover:bg-vault-card-hover/30 transition-colors">
-                  <td className="py-2.5 pr-4 font-medium text-vault-text">{site}</td>
+                  <td className="py-2.5 pr-4 font-medium text-vault-text">
+                    {sourceDisplayName(site)}
+                  </td>
                   <td className="py-2.5 pr-4">
                     <div className="flex items-center gap-2">
                       <div className="w-20 h-1.5 rounded-full bg-vault-input overflow-hidden">

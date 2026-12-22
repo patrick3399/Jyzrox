@@ -5,6 +5,7 @@ import { useState, useEffect } from 'react'
 import { X } from 'lucide-react'
 import { galleryHref } from '@/lib/galleryRoutes'
 import { t } from '@/lib/i18n'
+import { sourceDisplayName } from '@/lib/sourceStyle'
 import { AppImage } from '@/components/AppImage'
 import type { Gallery } from '@/lib/types'
 import { Button } from '@/components/ui/button'
@@ -125,7 +126,9 @@ export function GalleryThumb({ gallery }: { gallery: Gallery }) {
       <p className="mt-1.5 text-xs text-vault-text-secondary line-clamp-2 leading-snug group-hover:text-vault-text transition-colors">
         {gallery.title || 'Untitled'}
       </p>
-      <p className="text-[10px] text-vault-text-muted mt-0.5 capitalize">{gallery.source}</p>
+      <p className="text-[10px] text-vault-text-muted mt-0.5">
+        {sourceDisplayName(gallery.source)}
+      </p>
     </Link>
   )
 }

@@ -7,14 +7,16 @@ import type { Plugin } from 'unified'
 const WIKILINK = /\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]/g
 
 /**
- * remark plugin: turn `[[Name]]` in text nodes into a highlighted span.
+ * remark plugin: turn `[[Name]]` in text nodes into a highlighted span (or an `<a>` when `resolve` maps the name to an href).
  *
  * Emits a synthetic node whose `data.hName`/`hProperties`/`hChildren` map it to
  * a `<span>` at hast time — Phase 1 will make these clickable entity cards. Only
  * inline text is split; block nodes keep their original source `position`, so
  * inline-edit line mapping is unaffected.
  */
-export const remarkWikilink: Plugin<[], Root> = () => {
+export const remarkWikilink: Plugin<[((name: string) => string | undefined)?], Root> = (
+  resolve,
+) => {
   return (tree) => {
     visit(tree, 'text', (node: Text, index, parent) => {
       if (!parent || index === undefined || !node.value.includes('[[')) return
@@ -28,14 +30,16 @@ export const remarkWikilink: Plugin<[], Root> = () => {
           replacement.push({ type: 'text', value: value.slice(last, m.index) })
         }
         const name = m[1].trim()
+        const href = resolve?.(name)
         replacement.push({
           type: 'text',
           value: name,
           data: {
-            hName: 'span',
+            hName: href ? 'a' : 'span',
             hProperties: {
               className: ['text-vault-accent', 'underline', 'decoration-dotted'],
               'data-wikilink': name,
+              ...(href ? { href } : {}),
             },
             hChildren: [{ type: 'text', value: name }],
           },

@@ -1,8 +1,10 @@
 'use client'
 
-import { createElement, useCallback, useMemo, type ReactNode } from 'react'
+import { createElement, useCallback, useMemo, type ComponentProps, type ReactNode } from 'react'
+import Link from 'next/link'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import type { PluggableList } from 'unified'
 import { Pencil } from 'lucide-react'
 import { remarkWikilink } from './remarkWikilink'
 import { remarkEntityLinks } from './remarkEntityLinks'
@@ -18,6 +20,7 @@ export type { BlockRange }
 type MdNode = {
   position?: { start: { line: number }; end: { line: number } }
 }
+type AnchorProps = ComponentProps<'a'> & { node?: unknown }
 type BlockProps = { node?: MdNode; children?: ReactNode }
 
 function rangeOf(node?: MdNode): BlockRange | null {
@@ -79,7 +82,7 @@ export function MarkdownView({
   onRequestEdit?: (range: BlockRange) => void
   onSaveBlock?: (range: BlockRange, text: string) => void
   onCancelEdit?: () => void
-  // Read-mode only: recognized entity names become links to their cards.
+  // Recognized entity names become links to their cards (also while editable).
   entityNames?: string[]
   entityHrefFor?: (name: string) => string
 }) {
@@ -90,15 +93,19 @@ export function MarkdownView({
     return m
   }, [acts])
 
-  // Entity linking only in read mode — under editing, block source-line mapping
-  // must stay 1:1 with the raw text, so no inline transforms beyond wikilinks.
+  // Both inline plugins only split text nodes; block `position` (hence
+  // data-line-start/end and the edit ranges) is unchanged, so entity links are safe
+  // in editable mode too.
   const remarkPlugins = useMemo(() => {
-    const base = [remarkGfm, remarkWikilink]
-    if (!editable && entityNames && entityNames.length > 0 && entityHrefFor) {
+    const known = new Set(entityNames ?? [])
+    const resolve = (name: string) =>
+      entityHrefFor && known.has(name) ? entityHrefFor(name) : undefined
+    const base: PluggableList = [remarkGfm, [remarkWikilink, resolve]]
+    if (entityNames && entityNames.length > 0 && entityHrefFor) {
       base.push(remarkEntityLinks(entityNames, entityHrefFor))
     }
     return base
-  }, [editable, entityNames, entityHrefFor])
+  }, [entityNames, entityHrefFor])
 
   // Rendered source has the frontmatter blanked; `lines` (the edit seed) stays
   // the real file, so a block's range maps back to the same text either way.
@@ -192,7 +199,32 @@ export function MarkdownView({
         />
       )
     }
+    // In-app paths navigate client-side; #fragments stay plain; the rest is external.
+    // `node` (hast) is dropped so it never reaches the DOM.
+    const Anchor = ({ node: _node, href, children, ...rest }: AnchorProps) => {
+      void _node
+      if (href && href.startsWith('/') && !href.startsWith('//')) {
+        return (
+          <Link href={href} {...rest}>
+            {children}
+          </Link>
+        )
+      }
+      if (href?.startsWith('#')) {
+        return (
+          <a href={href} {...rest}>
+            {children}
+          </a>
+        )
+      }
+      return (
+        <a href={href} target="_blank" rel="noopener noreferrer" {...rest}>
+          {children}
+        </a>
+      )
+    }
     return {
+      a: Anchor,
       img: Img,
       h1: heading('h1'),
       h2: heading('h2'),

@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from sqlalchemy import text
 
 _conftest = sys.modules.get("conftest") or sys.modules.get("tests.conftest")
 assert _conftest is not None, "conftest module not found in sys.modules"
@@ -674,6 +675,19 @@ async def test_notes_carry_the_derived_aliases(viewer_client, seed_index):
     assert note["aliases"] == ["張三", "小三"]
 
 
+async def test_notes_are_listed_in_path_order_not_insertion_order(viewer_client, indexed_repo, db_session):
+    """A plain file listing: the reader gives a shared name to the first file,
+    so an unordered SELECT would make that link depend on row order."""
+    from db.models import NovelNote
+
+    for stem in ("設定-甲v2", "設定-甲v1"):
+        db_session.add(NovelNote(file_path=f"作品A/Setting/{stem}.md", title=stem, aliases=["甲"], frontmatter={}))
+        await db_session.flush()
+    await db_session.commit()
+    r = await viewer_client.get("/api/novels/notes")
+    assert [n["path"] for n in r.json()["notes"]] == ["作品A/Setting/設定-甲v1.md", "作品A/Setting/設定-甲v2.md"]
+
+
 async def test_appearances_ordered_by_chapter(viewer_client, seed_index):
     r = await viewer_client.get("/api/novels/notes/appearances", params={"path": "作品A/Setting/設定-張三.md"})
     assert r.status_code == 200
@@ -805,3 +819,73 @@ async def test_graph_includes_chapters_with_zero_mentions(viewer_client, seed_in
     assert "作品A/03.md" in chapter_ids
     # mention-derived chapters must still be present
     assert {"作品A/01.md", "作品A/02.md"} <= chapter_ids
+
+
+# --- GET /progress/list (novel UX P1). Rows are seeded with explicit updated_at so
+# ordering never depends on now() resolution. ---
+
+
+async def _seed(db_session, user_id, path, position, updated_at):
+    await db_session.execute(
+        text("INSERT INTO novel_read_progress (user_id, file_path, position, updated_at) VALUES (:u, :p, :pos, :ts)"),
+        {"u": user_id, "p": path, "pos": position, "ts": updated_at},
+    )
+    await db_session.commit()
+
+
+async def test_progress_list_orders_by_updated_at_desc_latest_write_first(viewer_client, db_session, novel_repo):
+    # Older row is inserted LAST so insertion order can't masquerade as updated_at order.
+    await _seed(db_session, 1, "作品A/第02章.md", "line:3|act:0|pct:50", "2026-01-02 10:00:00")
+    await _seed(db_session, 1, "作品A/第01章.md", "line:1|act:0|pct:10", "2026-01-01 10:00:00")
+    r = await viewer_client.get("/api/novels/progress/list")
+    assert r.status_code == 200
+    items = r.json()["items"]
+    assert [i["path"] for i in items] == ["作品A/第02章.md", "作品A/第01章.md"]
+    assert items[0]["position"] == "line:3|act:0|pct:50"
+    assert isinstance(items[0]["updated_at"], str) and items[0]["updated_at"]
+
+
+async def test_progress_list_excludes_other_users_rows(viewer_client, db_session, novel_repo):
+    await _seed(db_session, 1, "作品A/第01章.md", "act:0", "2026-01-01 10:00:00")
+    await _seed(db_session, 2, "作品A/第02章.md", "act:9", "2026-01-03 10:00:00")
+    r = await viewer_client.get("/api/novels/progress/list")
+    assert r.status_code == 200
+    assert [i["path"] for i in r.json()["items"]] == ["作品A/第01章.md"]
+
+
+async def test_progress_list_work_filter_excludes_prefix_sibling_work(viewer_client, db_session, novel_repo):
+    await _seed(db_session, 1, "作品A/第01章.md", "act:0", "2026-01-01 10:00:00")
+    await _seed(db_session, 1, "作品AB/x.md", "act:0", "2026-01-02 10:00:00")
+    r = await viewer_client.get("/api/novels/progress/list", params={"work": "作品A"})
+    assert r.status_code == 200
+    assert [i["path"] for i in r.json()["items"]] == ["作品A/第01章.md"]
+
+
+async def test_progress_list_work_filter_matches_percent_in_work_name_literally(viewer_client, db_session, novel_repo):
+    await _seed(db_session, 1, "50%作品/a.md", "act:0", "2026-01-01 10:00:00")
+    await _seed(db_session, 1, "50X作品/b.md", "act:0", "2026-01-02 10:00:00")
+    await _seed(db_session, 1, "5作品/c.md", "act:0", "2026-01-03 10:00:00")
+    r = await viewer_client.get("/api/novels/progress/list", params={"work": "50%作品"})
+    assert r.status_code == 200
+    assert [i["path"] for i in r.json()["items"]] == ["50%作品/a.md"]
+
+
+async def test_progress_list_work_filter_matches_underscore_in_work_name_literally(
+    viewer_client, db_session, novel_repo
+):
+    await _seed(db_session, 1, "a_b/a.md", "act:0", "2026-01-01 10:00:00")
+    await _seed(db_session, 1, "axb/b.md", "act:0", "2026-01-02 10:00:00")
+    r = await viewer_client.get("/api/novels/progress/list", params={"work": "a_b"})
+    assert [i["path"] for i in r.json()["items"]] == ["a_b/a.md"]
+
+
+async def test_progress_single_get_still_works_next_to_list_route(viewer_client, novel_repo):
+    """GET /progress?path= must not be shadowed by /progress/list."""
+    put = await viewer_client.put("/api/novels/progress?path=作品A/第01章.md", json={"position": "line:2|act:0|pct:5"})
+    assert put.status_code == 200
+    got = await viewer_client.get("/api/novels/progress?path=作品A/第01章.md")
+    assert got.status_code == 200
+    assert got.json()["position"] == "line:2|act:0|pct:5"
+    listed = await viewer_client.get("/api/novels/progress/list")
+    assert listed.status_code == 200
+    assert [i["path"] for i in listed.json()["items"]] == ["作品A/第01章.md"]

@@ -34,6 +34,7 @@ const search = vi.hoisted(() => ({
   setSelectMode: vi.fn(),
   selectMode: false,
   total: 0,
+  sources: [] as { value: string; label: string; count: number }[],
 }))
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
@@ -81,7 +82,7 @@ vi.mock('@/hooks/useProfile', () => ({
   useProfile: () => ({ data: { username: 'member', role: 'member' } }),
 }))
 vi.mock('@/hooks/useLibraryFacets', () => ({
-  useLibraryFacets: () => ({ data: { sources: [], categories: [], uncategorized: 0 } }),
+  useLibraryFacets: () => ({ data: { sources: search.sources, categories: [], uncategorized: 0 } }),
 }))
 vi.mock('@/hooks/useGalleries', () => ({
   useGalleryCategories: () => ({ data: { categories: [] } }),
@@ -116,6 +117,28 @@ beforeEach(() => {
   search.parsed = { ...emptyParsed }
   search.selectMode = false
   search.total = 0
+  search.sources = []
+})
+
+describe('Library source filter names', () => {
+  // The facets API labels come from the download site catalog ("Pixiv Fanbox",
+  // "Twitter/X", raw keys), which differ from the names on the gallery cards.
+  it.each([
+    ['fanbox', 'Pixiv Fanbox', 'Fanbox'],
+    ['twitter', 'Twitter/X', 'Twitter'],
+    ['xiuren7', 'xiuren7', 'Xiuren7'],
+    ['local:link', 'local:link', 'explorer.externalFolders'],
+    ['local:copy', 'local:copy', 'explorer.jyzroxImport'],
+  ])('source_%s_labelled_%s_by_the_api_shows_the_card_name_%s', (value, label, shown) => {
+    search.sources = [{ value, label, count: 1 }]
+    search.parsed = { ...emptyParsed, sources: [value] }
+    render(<LibraryPage />)
+
+    expect(screen.getByTitle(`library.source: ${shown}`)).toHaveTextContent(shown)
+    expect(removeButtons().map((b) => b.getAttribute('aria-label'))).toEqual([
+      `library.removeFilter library.source: ${shown}`,
+    ])
+  })
 })
 
 describe('Library sort direction toggle', () => {
@@ -423,7 +446,25 @@ describe('Library search focus behaviour', () => {
   })
 })
 
+function mockViewport(desktop: boolean) {
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn((query: string) => ({
+      matches: desktop && query === '(min-width: 64rem)',
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })),
+  )
+}
+
 describe('Library filter panel', () => {
+  // jsdom's own matchMedia reports a 1024px (desktop) viewport; these are phone tests.
+  beforeEach(() => mockViewport(false))
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
   it('library_page_mobile_filter_button_expands_inline_panel_not_a_dialog', () => {
     const { container } = render(<LibraryPage />)
     const button = screen.getByRole('button', { name: 'library.filters' })
@@ -486,18 +527,6 @@ describe('Library search block scroll reveal', () => {
 })
 
 describe('Library filter panel on desktop', () => {
-  function mockViewport(desktop: boolean) {
-    vi.stubGlobal(
-      'matchMedia',
-      vi.fn((query: string) => ({
-        matches: desktop && query === '(min-width: 64rem)',
-        media: query,
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-      })),
-    )
-  }
-
   function scrollPage(sentinel: HTMLElement, y: number) {
     // The sentinel moves up exactly as far as the page scrolls.
     sentinel.getBoundingClientRect = () => ({ top: 100 - y, bottom: 100 - y }) as DOMRect

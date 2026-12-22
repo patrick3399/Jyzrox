@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Search } from 'lucide-react'
 import { t } from '@/lib/i18n'
+import { sourceDisplayName } from '@/lib/sourceStyle'
 import type { TrashReasonFilter, TrashSort, TrashSortDirection } from '@/lib/types'
 
 export const TRASH_REASON_FILTERS: readonly TrashReasonFilter[] = [
@@ -107,7 +108,7 @@ export function TrashFilterBar({
         <option value="">{`${t('trash.filterSource')}: ${t('trash.filterAll')}`}</option>
         {sourceOptions.map((s) => (
           <option key={s} value={s}>
-            {s}
+            {sourceDisplayName(s)}
           </option>
         ))}
       </select>

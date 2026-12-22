@@ -7,7 +7,7 @@ import json
 from urllib.parse import unquote
 
 from fastapi import HTTPException
-from sqlalchemy import not_, select
+from sqlalchemy import case, func, not_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.auth import gallery_access_filter
@@ -30,8 +30,37 @@ from services.gallery_sort import Direction, encode_value
 _build_cover_map = build_cover_map
 
 
-def artist_display_name(artist_id: str | None, uploader: str | None) -> str:
-    """Return the user-facing artist name without conflating EH uploader data."""
+def _decode_raw_name(raw_name: str) -> str:
+    """Percent-decode an id part as strict UTF-8; keep it as stored when that is not valid."""
+    try:
+        return unquote(raw_name, errors="strict")
+    except UnicodeDecodeError:
+        return raw_name
+
+
+def account_gallery_title(gallery: Gallery) -> str | None:
+    """The gallery's title when it is its own account gallery (``artist_id == source:source_id``), else None.
+
+    Only an account gallery's title names the artist; a work gallery's title never does.
+    """
+    if gallery.artist_id and gallery.artist_id == f"{gallery.source}:{gallery.source_id}":
+        return gallery.title
+    return None
+
+
+def account_title_agg():
+    """SQL aggregate: the title of the account gallery in a group (NULL when the group has none)."""
+    return func.max(case((Gallery.artist_id == Gallery.source + ":" + Gallery.source_id, Gallery.title)))
+
+
+def artist_display_name(artist_id: str | None, uploader: str | None, account_title: str | None = None) -> str:
+    """Return the user-facing artist name without conflating EH uploader data.
+
+    First match wins: uploader when there is no artist; the raw name for E-Hentai;
+    the uploader; the account gallery's title (when it is not just the raw id); the
+    percent-decoded raw id part. ``account_title`` must come from the artist's own
+    account gallery only.
+    """
     clean_uploader = (uploader or "").strip()
     if not artist_id:
         return clean_uploader
@@ -41,7 +70,11 @@ def artist_display_name(artist_id: str | None, uploader: str | None) -> str:
         return raw_name
     if clean_uploader:
         return clean_uploader
-    return raw_name or artist_id
+    decoded = _decode_raw_name(raw_name)
+    clean_title = (account_title or "").strip()
+    if clean_title and clean_title not in (raw_name, decoded):
+        return clean_title
+    return decoded or artist_id
 
 
 def trash_filter(auth: dict):

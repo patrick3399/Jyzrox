@@ -38,7 +38,6 @@ describe('EH GridCard rating', () => {
         gallery={gallery}
         status={{ is_local_favorite: true, downloaded: true } as never}
         onClick={vi.fn()}
-        onUploaderClick={vi.fn()}
       />,
     )
 
@@ -50,21 +49,13 @@ describe('EH GridCard rating', () => {
   })
 
   it('test_grid_card_rating_keeps_one_decimal_instead_of_rounding_to_whole_stars', () => {
-    render(
-      <GridCard
-        gallery={{ ...gallery, rating: 3.5 }}
-        onClick={vi.fn()}
-        onUploaderClick={vi.fn()}
-      />,
-    )
+    render(<GridCard gallery={{ ...gallery, rating: 3.5 }} onClick={vi.fn()} />)
 
     expect(screen.getByText('★3.5')).toBeInTheDocument()
   })
 
   it('test_grid_card_without_a_rating_shows_no_star', () => {
-    const { container } = render(
-      <GridCard gallery={{ ...gallery, rating: 0 }} onClick={vi.fn()} onUploaderClick={vi.fn()} />,
-    )
+    const { container } = render(<GridCard gallery={{ ...gallery, rating: 0 }} onClick={vi.fn()} />)
 
     expect(container.textContent).not.toMatch(/[★☆]/)
   })

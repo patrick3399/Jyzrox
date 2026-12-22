@@ -6,6 +6,7 @@ import { AppImage } from '@/components/AppImage'
 import { useLongPress } from '@/hooks/useLongPress'
 import type { ExplorerGalleryItem, ExplorerPhysicalEntry } from '@/lib/api'
 import { formatBytes, t } from '@/lib/i18n'
+import { sourceDisplayName } from '@/lib/sourceStyle'
 import { galleryName, type ContentView } from './shared'
 
 export function SelectableCard({
@@ -114,7 +115,7 @@ export function SelectableCard({
           {size == null ? t('explorer.calculating') : formatBytes(size)}
         </span>
         <span className="truncate text-right text-vault-text-muted">
-          {isGallery ? item.source : item.kind}
+          {isGallery ? sourceDisplayName(item.source) : item.kind}
         </span>
       </div>
     )

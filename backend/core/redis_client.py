@@ -11,27 +11,49 @@ from .config import settings
 
 logger = logging.getLogger(__name__)
 
+# Connections are never closed once opened, so an uncapped pool keeps the peak of
+# every burst until restart. 64 is well above steady use (tens per process).
+REDIS_MAX_CONNECTIONS = 64
+_REDIS_POOL_TIMEOUT = 20  # seconds to wait for a free connection before failing
+
 _redis: aioredis.Redis | None = None
+# A subscription holds its connection for its whole lifetime (one or two per open
+# WebSocket), so it must not take slots from the capped command pool.
+_pubsub_redis: aioredis.Redis | None = None
 
 
 async def init_redis() -> None:
-    global _redis
-    _redis = aioredis.from_url(
+    global _redis, _pubsub_redis
+    # Blocking: a plain pool raises MaxConnectionsError at the cap instead of waiting.
+    pool = aioredis.BlockingConnectionPool.from_url(
         settings.redis_url,
+        max_connections=REDIS_MAX_CONNECTIONS,
+        timeout=_REDIS_POOL_TIMEOUT,
         encoding="utf-8",
         decode_responses=False,
     )
+    # from_pool (not connection_pool=) makes aclose() close the pool as well.
+    _redis = aioredis.Redis.from_pool(pool)
+    _pubsub_redis = aioredis.from_url(settings.redis_url, encoding="utf-8", decode_responses=False)
 
 
 async def close_redis() -> None:
     if _redis:
         await _redis.aclose()
+    if _pubsub_redis:
+        await _pubsub_redis.aclose()
 
 
 def get_redis() -> aioredis.Redis:
     if _redis is None:
         raise RuntimeError("Redis not initialised")
     return _redis
+
+
+def get_pubsub_redis() -> aioredis.Redis:
+    if _pubsub_redis is None:
+        raise RuntimeError("Redis not initialised")
+    return _pubsub_redis
 
 
 async def is_rate_limit_boosted() -> bool:

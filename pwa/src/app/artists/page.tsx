@@ -3,7 +3,7 @@
 import { useState, useMemo, useEffect, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { Users, RefreshCw } from 'lucide-react'
-import { useInfiniteArtists } from '@/hooks/useArtists'
+import { useArtistSources, useInfiniteArtists } from '@/hooks/useArtists'
 import { VirtualGrid } from '@/components/VirtualGrid'
 import { estimateArtistRowHeight } from '@/lib/gridRowHeight'
 import { t } from '@/lib/i18n'
@@ -87,6 +87,14 @@ function ArtistsPageInner() {
     sort,
     limit,
   })
+
+  // The active filter stays listed even when the library does not report it (still
+  // loading, or its last gallery is gone); otherwise the select would claim "All".
+  const { data: sourceData } = useArtistSources()
+  const sourceOptions = useMemo(() => {
+    const sources = sourceData?.sources ?? []
+    return source && !sources.includes(source) ? [...sources, source] : sources
+  }, [sourceData, source])
 
   // URL sync
   useEffect(() => {
@@ -186,6 +194,7 @@ function ArtistsPageInner() {
               className="flex-1 min-w-[200px] px-3 py-2 bg-vault-input border border-vault-border rounded-lg text-sm text-vault-text placeholder:text-vault-text-secondary focus:outline-none focus:ring-1 focus:ring-vault-accent"
             />
             <select
+              aria-label={t('library.source')}
               value={source}
               onChange={(e) => {
                 setSource(e.target.value)
@@ -193,9 +202,11 @@ function ArtistsPageInner() {
               className="px-3 py-2 bg-vault-input border border-vault-border rounded-lg text-sm text-vault-text focus:outline-none focus:ring-1 focus:ring-vault-accent"
             >
               <option value="">{t('common.all')}</option>
-              <option value="pixiv">Pixiv</option>
-              <option value="ehentai">E-Hentai</option>
-              <option value="twitter">Twitter</option>
+              {sourceOptions.map((value) => (
+                <option key={value} value={value}>
+                  {getSourceStyle({ source: value, import_mode: null }).label}
+                </option>
+              ))}
             </select>
             <select
               value={sort}

@@ -369,6 +369,113 @@ class TestBatchStart:
         assert resp.status_code == 401
 
 
+class TestBatchPathContainment:
+    """Only root_dir was checked, so galleries[].path could name any readable directory."""
+
+    @pytest.fixture
+    def tree(self, tmp_path):
+        library = tmp_path / "mnt" / "lib"
+        (library / "g1").mkdir(parents=True)
+        cas = tmp_path / "data" / "cas" / "ab"
+        cas.mkdir(parents=True)
+        with (
+            patch("core.config.settings.library_base_path", str(tmp_path / "mnt")),
+            patch("core.config.settings.data_cas_path", str(tmp_path / "data" / "cas")),
+            patch("routers.import_batch.get_all_library_paths", AsyncMock(return_value=[])),
+        ):
+            yield tmp_path
+
+    async def _start(self, client, root, path):
+        return await client.post(
+            "/api/import/batch/start",
+            json={"root_dir": str(root), "mode": "copy", "galleries": [{"path": str(path), "title": "x"}]},
+        )
+
+    @pytest.mark.parametrize(
+        "path", ["{t}/data/cas/ab", "{t}/mnt/lib/../../data/cas/ab", "{t}/mnt/lib-other", "a\x00b"]
+    )
+    async def test_batch_start_gallery_path_outside_root_dir_is_rejected(self, client, tree, path):
+        from main import app
+
+        app.state.enqueue.reset_mock()
+        (tree / "mnt" / "lib-other").mkdir()
+
+        resp = await self._start(client, tree / "mnt" / "lib", path.format(t=tree))
+
+        assert resp.status_code == 400
+        app.state.enqueue.assert_not_called()
+
+    async def test_batch_start_gallery_symlink_escaping_root_dir_is_rejected(self, client, tree):
+        link = tree / "mnt" / "lib" / "link"
+        link.symlink_to(tree / "data" / "cas" / "ab")
+
+        resp = await self._start(client, tree / "mnt" / "lib", link)
+
+        assert resp.status_code == 400
+
+    async def test_batch_start_gallery_inside_root_dir_is_enqueued_unchanged(self, client, tree):
+        from main import app
+
+        app.state.enqueue.reset_mock()
+        path = tree / "mnt" / "lib" / "g1"
+
+        resp = await self._start(client, tree / "mnt" / "lib", path)
+
+        assert resp.status_code == 200
+        assert app.state.enqueue.call_args.kwargs["galleries"][0]["path"] == str(path)
+
+    async def test_batch_alias_of_internal_data_dir_is_rejected(self, client, tree):
+        """This host bind-mounts the data root under /mnt too; realpath cannot see that.
+
+        Pointing the setting at another name of the same directory gives the same
+        (st_dev, st_ino) match a bind mount has.
+        """
+        internal = tree / "mnt" / "lib" / "store"
+        (internal / "ab").mkdir(parents=True)
+        alias = tree / "alias"
+        alias.symlink_to(internal)
+
+        with patch("core.config.settings.data_cas_path", str(alias)):
+            as_root = await self._start(client, internal, internal / "ab")
+            as_gallery = await self._start(client, tree / "mnt" / "lib", internal / "ab")
+
+        assert as_root.status_code == 400
+        assert as_gallery.status_code == 400
+
+    async def test_batch_scan_skips_internal_data_dir_below_root(self, client, tree):
+        """Otherwise the scan would offer directories that start then refuses."""
+        library = tree / "mnt" / "lib"
+        (library / "g1" / "1.jpg").write_bytes(b"x")
+        (library / "store").mkdir()
+        (library / "store" / "1.jpg").write_bytes(b"x")
+
+        with patch("core.config.settings.data_cas_path", str(library / "store")):
+            resp = await client.post("/api/import/batch/scan", json={"root_dir": str(library), "pattern": "{title}"})
+
+        assert [m["rel_path"] for m in resp.json()["matches"]] == ["g1"]
+
+    async def test_batch_import_job_path_outside_root_dir_is_not_imported(self, tree):
+        """The worker opens the path later than the router checked it."""
+        from worker.importer import batch_import_job
+
+        with (
+            patch("worker.importer.AsyncSessionLocal") as session,
+            patch("worker.importer.local_import_job", new_callable=AsyncMock) as import_job,
+        ):
+            result = await batch_import_job(
+                _make_ctx(),
+                root_dir=str(tree / "mnt" / "lib"),
+                mode="copy",
+                galleries=[{"path": str(tree / "data" / "cas" / "ab"), "title": "x"}],
+                batch_id="b",
+                user_id=1,
+            )
+
+        assert result["failed"] == 1
+        session.assert_not_called()
+        import_job.assert_not_called()
+
+
 # ---------------------------------------------------------------------------
 # GET /api/import/batch/progress/{batch_id} — poll batch import progress
 # ---------------------------------------------------------------------------

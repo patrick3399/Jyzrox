@@ -33,6 +33,7 @@ import {
 import { useRouter } from 'next/navigation'
 import { LoadingSpinner } from '@/components/LoadingSpinner'
 import { t } from '@/lib/i18n'
+import { sourceDisplayName } from '@/lib/sourceStyle'
 import { useCategoryRegistry } from '@/hooks/useCategoryRegistry'
 import { api } from '@/lib/api'
 import { PageContainer } from '@/components/layout/PageContainer'
@@ -954,7 +955,7 @@ function ConflictPanel() {
         {(data?.conflicts ?? []).map((conflict) => (
           <div key={conflict.id} className="rounded border border-vault-border p-3">
             <p className="font-medium text-vault-text">
-              {conflict.source}:{conflict.source_id}
+              {sourceDisplayName(conflict.source)}:{conflict.source_id}
             </p>
             <p className="break-all text-xs text-vault-text-muted">
               {String(conflict.incoming.path ?? '')}

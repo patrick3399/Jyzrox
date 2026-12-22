@@ -58,3 +58,13 @@ def test_nginx_basic_auth_subrequest_forwards_client_address(name):
     # /media/* auth_request still carries Basic credentials (OPDS readers); the
     # backend budgets failures per client, which needs the client's address.
     assert re.search(r"proxy_set_header\s+X-Forwarded-For\s+\$proxy_add_x_forwarded_for\s*;", block)
+
+
+@pytest.mark.parametrize("path", ["/api/eh/thumb-proxy", "/api/pixiv/image-proxy"])
+def test_nginx_image_proxy_with_own_add_header_keeps_security_headers(path):
+    """A location with any add_header inherits none from the server block."""
+    block = _location(_conf(), re.escape(path))
+
+    assert "add_header X-Cache-Status" in block
+    assert re.search(r'add_header\s+X-Content-Type-Options\s+"nosniff"\s+always\s*;', block)
+    assert re.search(r"add_header\s+Content-Security-Policy\s+\"default-src 'none'; sandbox\"\s+always\s*;", block)

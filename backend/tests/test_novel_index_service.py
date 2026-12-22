@@ -22,16 +22,16 @@ def _repo(tmp_path: Path) -> Path:
 @pytest.mark.parametrize(
     ("stem", "expected"),
     [
-        ("設定-甲v1", ("甲", 1)),
-        ("設定-甲v12", ("甲", 12)),
-        ("設定-甲", ("甲", 0)),
-        ("設定-甲v2機甲", ("甲v2機甲", 0)),
+        ("設定-甲v1", "甲"),
+        ("設定-甲v12", "甲"),
+        ("設定-甲", "甲"),
+        ("設定-甲v2機甲", "甲v2機甲"),
         ("參考-甲", None),
         ("setting-v1", None),
     ],
 )
-def test_entity_of_reads_name_and_version_from_the_stem(stem, expected):
-    assert novel_index.entity_of(stem) == expected
+def test_entity_name_drops_only_a_trailing_version_suffix(stem, expected):
+    assert novel_index.entity_name(stem) == expected
 
 
 def test_build_note_records_reads_frontmatter(tmp_path):
@@ -53,21 +53,38 @@ def test_scan_mentions_counts_name_and_alias(tmp_path):
     assert by_ch["作品A/02.md"]["mention_count"] == 1
 
 
-def test_mentions_go_to_the_highest_setting_version_not_to_reference_notes(tmp_path):
-    """The first note in path order used to win every alias, and `參考-` sorts
-    before `設定-`, so a reference note took 77% of the real corpus's mentions
-    while 8 of 10 canonical notes got none."""
+def test_every_setting_file_of_a_name_is_indexed_whatever_its_version(tmp_path):
+    """`v<N>` carries no precedence: a higher number used to blank the aliases
+    and mentions of every lower one, although the files are all valid side by
+    side (a `v2` is often a supplement to `v1`, not its replacement)."""
     s = tmp_path / "作品A" / "Setting"
     s.mkdir(parents=True)
-    (s / "參考-甲-乙.md").write_text("# 參考\n", encoding="utf-8")
-    (s / "設定-甲v1.md").write_text("# 甲 舊版\n", encoding="utf-8")
-    (s / "設定-甲v2.md").write_text("# 甲\n", encoding="utf-8")
-    (tmp_path / "作品A" / "01.md").write_text("甲來了，乙也來了。", encoding="utf-8")
-    ms = scan_mentions(tmp_path)
-    assert [(m["note_path"], m["mention_count"]) for m in ms] == [("作品A/Setting/設定-甲v2.md", 1)]
+    (s / "設定-甲v1.md").write_text("---\naliases: [阿甲]\n---\n# 甲\n", encoding="utf-8")
+    (s / "設定-甲v2.md").write_text("# 甲的裝備\n", encoding="utf-8")
+    (tmp_path / "作品A" / "01.md").write_text("甲來了。阿甲笑了。", encoding="utf-8")
     aliases = {r["file_path"]: r["aliases"] for r in novel_index.build_note_records(tmp_path)}
-    assert aliases["作品A/Setting/設定-甲v1.md"] == []  # superseded version
-    assert "作品A/Setting/參考-甲-乙.md" not in aliases  # not an entity note
+    assert aliases == {
+        "作品A/Setting/設定-甲v1.md": ["甲", "阿甲"],
+        "作品A/Setting/設定-甲v2.md": ["甲"],
+    }
+    # Each file counts the names it declares itself; nothing is merged across files.
+    assert [(m["note_path"], m["mention_count"]) for m in scan_mentions(tmp_path)] == [
+        ("作品A/Setting/設定-甲v1.md", 2),
+        ("作品A/Setting/設定-甲v2.md", 1),
+    ]
+
+
+def test_reference_notes_never_collect_mentions(tmp_path):
+    """The first note in path order used to win every alias, and `參考-` sorts
+    before `設定-`, so a reference note took 77% of the real corpus's mentions."""
+    s = tmp_path / "作品A" / "Setting"
+    s.mkdir(parents=True)
+    (s / "參考-甲-乙.md").write_text("---\naliases: [乙]\n---\n# 參考\n", encoding="utf-8")
+    (s / "設定-甲v1.md").write_text("# 甲\n", encoding="utf-8")
+    (tmp_path / "作品A" / "01.md").write_text("甲來了，乙也來了。", encoding="utf-8")
+    assert [(m["note_path"], m["mention_count"]) for m in scan_mentions(tmp_path)] == [
+        ("作品A/Setting/設定-甲v1.md", 1)
+    ]
 
 
 def test_mentions_do_not_cross_into_another_work(tmp_path):

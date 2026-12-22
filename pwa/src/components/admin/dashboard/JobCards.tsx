@@ -2,6 +2,7 @@
 
 import { AlertTriangle, Pause, X, Play, Square } from 'lucide-react'
 import { t } from '@/lib/i18n'
+import { sourceDisplayName } from '@/lib/sourceStyle'
 import type { DashboardSiteStats, DashboardTiming, DownloadJob } from '@/lib/types'
 import { Button } from '@/components/ui/button'
 import { formatMs, formatElapsed } from '@/components/admin/dashboard/helpers'
@@ -101,7 +102,9 @@ export function ActiveJobCard({
               </span>
             )}
           </div>
-          <p className="text-xs text-vault-text-muted mt-0.5 truncate">{job.source}</p>
+          <p className="text-xs text-vault-text-muted mt-0.5 truncate">
+            {sourceDisplayName(job.source)}
+          </p>
         </div>
         <div className="flex items-center gap-1 shrink-0">
           {isPaused ? (
@@ -203,11 +206,11 @@ export function QueuedJobRow({
   const stats = semaphoreKey ? siteStats[semaphoreKey] : undefined
   const detail = isWaitingForSourceSlot
     ? t('downloadDashboard.waitingForSlot', {
-        source: semaphoreKey ?? job.source,
+        source: sourceDisplayName(semaphoreKey ?? job.source),
         used: stats ? String(stats.semaphore.used) : '?',
         max: stats ? String(stats.semaphore.max) : '?',
       })
-    : job.source
+    : sourceDisplayName(job.source)
 
   const title = job.progress?.title ?? job.url
 
@@ -217,7 +220,9 @@ export function QueuedJobRow({
         <p className="text-sm text-vault-text truncate">{title}</p>
         <p className="text-xs text-vault-text-muted mt-0.5">{detail}</p>
       </div>
-      <span className="text-xs text-vault-text-muted shrink-0">{job.source}</span>
+      <span className="text-xs text-vault-text-muted shrink-0">
+        {sourceDisplayName(job.source)}
+      </span>
     </div>
   )
 }

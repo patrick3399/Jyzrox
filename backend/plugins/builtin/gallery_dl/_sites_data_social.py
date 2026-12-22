@@ -75,7 +75,7 @@ SITES_EH_SOCIAL: tuple[GdlSiteConfig, ...] = (
     GdlSiteConfig(
         domain="fanbox.cc",
         source_id="fanbox",
-        name="Pixiv Fanbox",
+        name="Fanbox",
         category="art",
         has_tags=True,
         # The native plugin owns the Fanbox login; its stored session (with a private key)

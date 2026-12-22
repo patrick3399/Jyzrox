@@ -51,12 +51,10 @@ export function ListCard({
   gallery,
   status,
   onClick,
-  onUploaderClick,
 }: {
   gallery: EhGallery
   status?: EhBrowseGalleryStatus
   onClick: () => void
-  onUploaderClick: () => void
 }) {
   const { color, label } = getCategoryMeta(gallery.category)
   const language = getEhGalleryLanguage(gallery)
@@ -104,17 +102,7 @@ export function ListCard({
 
         {/* Uploader */}
         {gallery.uploader && (
-          <button
-            type="button"
-            onClick={(event) => {
-              event.stopPropagation()
-              onUploaderClick()
-            }}
-            className="w-fit text-xs text-vault-text-muted hover:text-vault-accent transition-colors"
-            title={t('browse.searchUploader', { uploader: gallery.uploader })}
-          >
-            {gallery.uploader}
-          </button>
+          <p className="text-xs text-vault-text-muted truncate">{gallery.uploader}</p>
         )}
 
         {/* Bottom row */}
@@ -163,12 +151,10 @@ export function GridCard({
   gallery,
   status,
   onClick,
-  onUploaderClick,
 }: {
   gallery: EhGallery
   status?: EhBrowseGalleryStatus
   onClick: () => void
-  onUploaderClick: () => void
 }) {
   const { color, label } = getCategoryMeta(gallery.category)
   const language = getEhGalleryLanguage(gallery)
@@ -230,17 +216,7 @@ export function GridCard({
           {gallery.title || gallery.title_jpn}
         </p>
         {gallery.uploader && (
-          <button
-            type="button"
-            onClick={(event) => {
-              event.stopPropagation()
-              onUploaderClick()
-            }}
-            className="block max-w-full truncate text-[10px] text-white/60 hover:text-vault-accent"
-            title={t('browse.searchUploader', { uploader: gallery.uploader })}
-          >
-            {gallery.uploader}
-          </button>
+          <p className="truncate text-[10px] text-white/60">{gallery.uploader}</p>
         )}
         {/* One compact rating: five stars plus the ♥/↓ marks overflow a 3-column phone card. */}
         <div className="flex items-center justify-between gap-1 mt-1">

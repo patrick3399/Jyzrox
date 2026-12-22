@@ -157,6 +157,9 @@ export const libraryGalleries = {
       init,
     ),
 
+  getArtistSources: (init?: RequestInit) =>
+    apiFetch<{ sources: string[] }>('/api/library/artists/sources', init),
+
   getArtistSummary: (artistId: string, init?: RequestInit) =>
     apiFetch<ArtistDetail>(`/api/library/artists/${encodeURIComponent(artistId)}/summary`, init),
 

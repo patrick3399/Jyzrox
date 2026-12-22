@@ -17,6 +17,33 @@ def test_clean_chapter_has_no_issues():
     assert check_text(_GOOD) == []
 
 
+# ── seasons: `第N季` is a large chapter and takes the same shapes as `第N章` ──
+
+
+@pytest.mark.parametrize("end", ["（第一季 完）", "（第1季 完）", "（第四季・全書 完）"])
+@pytest.mark.parametrize("title", ["第一季：開場", "第1季：第一幕・開場", "第一季"])
+def test_season_title_and_end_marker_are_a_clean_chapter(title, end):
+    assert check_text(f"{title}\n\n### 第一節：抵達\n\n正文。\n\n{end}\n") == []
+
+
+@pytest.mark.parametrize(
+    ("line", "rule"),
+    [("### 第一季：開場", "chapter_title_has_hash"), ("**第一季：開場**", "chapter_title_bold")],
+)
+def test_decorated_season_title_is_reported_and_fixed(line, rule):
+    content = f"{line}\n\n正文。\n\n（第一季 完）\n"
+    assert _rules(content) == [rule]
+    assert fix_text(content) == ("第一季：開場\n\n正文。\n\n（第一季 完）\n", [rule])
+
+
+def test_season_number_in_act_title_and_halfwidth_season_marker_are_fixed():
+    content = "第一季：開場\n\n### 第一季 第一幕：抵達\n\n正文。\n\n(第一季 完)\n"
+    assert {"act_title_has_chapter_number", "halfwidth_paren_marker"} <= set(_rules(content))
+    fixed, _ = fix_text(content)
+    assert fixed == "第一季：開場\n\n### 第一幕：抵達\n\n正文。\n\n（第一季 完）\n"
+    assert check_text(fixed) == []
+
+
 def test_empty_file_is_a_placeholder_not_a_violation():
     """The corpus uses empty files to reserve chapter numbers."""
     assert check_text("") == []

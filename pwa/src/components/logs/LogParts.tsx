@@ -42,6 +42,7 @@ export function LogRow({ entry }: { entry: LogEntry }) {
           {dateStr} {timeStr}
         </span>
         <LevelBadge level={entry.level} />
+        {/* eslint-disable-next-line no-restricted-syntax -- a log source (module), not a site */}
         <span className="text-vault-accent shrink-0">{entry.source}</span>
         <span className="text-vault-text-muted shrink-0 hidden sm:inline">{entry.logger}</span>
         <span className="text-vault-text truncate">{entry.message}</span>

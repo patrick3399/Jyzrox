@@ -24,15 +24,25 @@ vi.mock('@/hooks/useProfile', () => ({
 }))
 vi.mock('@/lib/api', () => ({
   api: {
-    plugins: { list: async () => ({ plugins: [] }) },
+    plugins: {
+      list: async () => ({
+        plugins: ['ehentai', 'pixiv', 'fanbox'].map((source_id) => ({
+          source_id,
+          name: source_id,
+          credential_flows: [{ type: 'cookies', fields: [] }],
+        })),
+      }),
+    },
     settings: {
       getCredentials: async () => ({
         saucenao: { configured: true, account: 'default', accounts: 1 },
         ehentai: { configured: true, account: 'default', accounts: 1 },
         pixiv: { configured: true, account: 'default', accounts: 1 },
         fanbox: { configured: true, account: 'default', accounts: 1 },
+        twitter: { configured: true, account: 'default', accounts: 1 },
       }),
       listCredentialAccounts: async () => ({ source: 'x', accounts: [] }),
+      getEhSite: async () => ({ use_ex: false }),
     },
   },
 }))
@@ -42,12 +52,14 @@ import CredentialsPage from '@/app/credentials/page'
 beforeEach(() => vi.clearAllMocks())
 
 describe('CredentialsPage generic site list', () => {
-  it('does not list saucenao, ehentai or pixiv as generic site cookies', async () => {
+  it('lists only twitter as a generic site when fanbox, ehentai and pixiv have plugin sections', async () => {
     const { container } = render(<CredentialsPage />)
     await userEvent.click(await screen.findByRole('button', { name: /credentials.genericCookies/ }))
 
-    await screen.findByText('fanbox')
-    expect(container.querySelector('[data-site="fanbox"]')).not.toBeNull()
+    // The generic list names the site like every other page does.
+    await screen.findByText('Twitter')
+    expect(container.querySelector('[data-site="twitter"]')).not.toBeNull()
+    expect(container.querySelector('[data-site="fanbox"]')).toBeNull()
     expect(container.querySelector('[data-site="saucenao"]')).toBeNull()
     expect(container.querySelector('[data-site="ehentai"]')).toBeNull()
     expect(container.querySelector('[data-site="pixiv"]')).toBeNull()

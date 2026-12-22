@@ -1010,3 +1010,68 @@ def test_changed_phash_invalidates_incremental_dedup_marker():
     assert blob.dedup_scanned_threshold is None
     assert blob.dedup_scanned_phash_int is None
     assert blob.dedup_scanned_version is None
+
+
+class TestExtractVideoFrameSeekFallback:
+    """A seek point after the last frame leaves ffmpeg with nothing to write.
+
+    A 1-frame 15 fps clip lasts 0.067 s, so the usual 10 % seek skips its only
+    frame. ffmpeg then exits 234, or exits 0 without writing a file.
+    """
+
+    @staticmethod
+    def _fake_ffmpeg(calls: list, *, exit_code: int, zero_works: bool = True):
+        import subprocess
+
+        def run(cmd, **kwargs):
+            seek = float(cmd[cmd.index("-ss") + 1])
+            calls.append(seek)
+            if seek == 0 and zero_works:
+                Path(cmd[-1]).write_bytes(b"jpeg")
+            elif exit_code:
+                raise subprocess.CalledProcessError(exit_code, cmd, stderr=b"No filtered frames")
+
+        return run
+
+    @pytest.mark.parametrize("exit_code", [234, 0])
+    def test_extract_video_frame_seek_past_only_frame_retries_from_start(self, tmp_path, exit_code):
+        from worker.thumbnail_media import _extract_video_frame
+
+        out = tmp_path / "frame.jpg"
+        calls: list[float] = []
+        with patch("worker.thumbnail_media.subprocess.run", self._fake_ffmpeg(calls, exit_code=exit_code)):
+            _extract_video_frame(tmp_path / "v.mp4", out, 0.0067)
+
+        assert out.read_bytes() == b"jpeg"
+        assert calls == [0.0067, 0.0]
+
+    def test_extract_video_frame_unreadable_video_still_raises_after_one_retry(self, tmp_path):
+        import subprocess
+
+        from worker.thumbnail_media import _extract_video_frame
+
+        calls: list[float] = []
+        fake = self._fake_ffmpeg(calls, exit_code=1, zero_works=False)
+        with (
+            patch("worker.thumbnail_media.subprocess.run", fake),
+            pytest.raises(subprocess.CalledProcessError),
+        ):
+            _extract_video_frame(tmp_path / "v.mp4", tmp_path / "frame.jpg", 1.0)
+
+        assert calls == [1.0, 0.0]
+
+    def test_extract_video_frame_timeout_is_not_retried(self, tmp_path):
+        import subprocess
+
+        from worker.thumbnail_media import _extract_video_frame
+
+        with (
+            patch(
+                "worker.thumbnail_media.subprocess.run",
+                side_effect=subprocess.TimeoutExpired("ffmpeg", 30),
+            ) as run,
+            pytest.raises(subprocess.TimeoutExpired),
+        ):
+            _extract_video_frame(tmp_path / "v.mp4", tmp_path / "frame.jpg", 1.0)
+
+        assert run.call_count == 1

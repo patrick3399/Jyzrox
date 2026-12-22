@@ -14,11 +14,19 @@ monitor recorded, which is the closest thing to a cause that survives the kill.
 The polarity is deliberate: *presence* means trouble. A lost or unreadable
 marker can only cost a report, never invent one — the failure mode of an alert
 nobody can trust is worse than a missed line.
+
+Redis alone cannot tell the two apart on a host reboot: Docker stops every
+container at once, Redis usually exits first, and ``shutdown()`` can no longer
+delete the marker. ``record_stop_request`` therefore also notes the stop signal
+in a file in the container's own filesystem, which a reboot keeps. Recreating
+the container drops it, but Compose stops the worker before Redis in that case.
 """
 
 import json
 import logging
+import tempfile
 from datetime import UTC, datetime
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -28,13 +36,16 @@ RUN_MARKER_KEY = "worker:run_marker"
 # decommissioned marker cannot report a phantom crash months later.
 _RUN_MARKER_TTL_SEC = 7 * 24 * 3600
 
+# Holds the ``started_at`` of the run that was asked to stop.
+STOP_REQUEST_FILE = Path(tempfile.gettempdir()) / "jyzrox-worker-stop-requested"
+
 # When this run opened. Set by ``start_run_marker`` and carried into every
 # later write so the marker always says how long the run had been alive.
 _started_at: str | None = None
 
 
 async def detect_unclean_exit(redis) -> dict | None:
-    """Return the previous run's marker if it never shut down, else ``None``.
+    """Return the previous run's marker if it died unasked, else ``None``.
 
     Consumes the marker either way, so one unclean exit is reported once.
     """
@@ -52,7 +63,31 @@ async def detect_unclean_exit(redis) -> dict | None:
     except json.JSONDecodeError, TypeError, ValueError:
         logger.warning("[liveness] run marker was unreadable; not reporting a crash")
         return None
-    return marker if isinstance(marker, dict) else None
+    if not isinstance(marker, dict) or _stop_was_requested(marker.get("started_at")):
+        return None
+    return marker
+
+
+def record_stop_request() -> None:
+    """Note that this run was told to stop. Called from the signal handler.
+
+    A run force-killed after its grace period is not reported either: it was
+    stopped on purpose, and startup recovery picks up its unfinished jobs.
+    """
+    if _started_at is None:
+        return
+    try:
+        STOP_REQUEST_FILE.write_text(_started_at)
+    except OSError as exc:
+        logger.warning("[liveness] could not record the stop request: %s", exc)
+
+
+def _stop_was_requested(started_at: str | None) -> bool:
+    # Compared per run: a file left by an earlier run must not hide a later kill.
+    try:
+        return started_at is not None and STOP_REQUEST_FILE.read_text() == started_at
+    except OSError, UnicodeDecodeError:
+        return False
 
 
 async def start_run_marker(redis) -> None:

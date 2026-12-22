@@ -1,11 +1,13 @@
 'use client'
 
 import { useParams } from 'next/navigation'
+import Link from 'next/link'
 import useSWR from 'swr'
-import { FileText } from 'lucide-react'
+import { ArrowLeft, FileText } from 'lucide-react'
 import { api } from '@/lib/api'
 import { t } from '@/lib/i18n'
 import { useLocale } from '@/components/LocaleProvider'
+import { BackButton } from '@/components/BackButton'
 import { LoadingSpinner } from '@/components/LoadingSpinner'
 import { EmptyState } from '@/components/EmptyState'
 import { MarkdownView } from '@/components/novels/MarkdownView'
@@ -30,6 +32,7 @@ export default function NovelNotePage() {
       }
     })
     .join('/')
+  const work = notePath.split('/')[0] ?? ''
 
   const { data: file, isLoading } = useSWR(notePath ? ['novel-note', notePath] : null, ([, p]) =>
     api.novels.readFile(p),
@@ -41,6 +44,16 @@ export default function NovelNotePage() {
   return (
     <PageContainer variant="secondary">
       <div className="mx-auto max-w-3xl">
+        {work && (
+          <Link
+            href={`/novels/${encodeURIComponent(work)}`}
+            data-testid="note-work-link"
+            className="mb-2 inline-flex items-center gap-1 text-sm text-vault-text-muted hover:text-vault-text"
+          >
+            <ArrowLeft className="size-4" />
+            {work}
+          </Link>
+        )}
         <PageHeader
           title={notePath.split('/').pop() ?? t('novels.entityCard')}
           icon={<FileText className="size-5" />}
@@ -71,6 +84,9 @@ export default function NovelNotePage() {
           </>
         )}
       </div>
+      {/* Not toParent: a note is usually opened from a chapter's entity link, so back
+          must return there through history. */}
+      <BackButton fallback="/novels/notes" />
     </PageContainer>
   )
 }

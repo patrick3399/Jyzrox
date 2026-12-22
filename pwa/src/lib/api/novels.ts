@@ -12,6 +12,7 @@ import type {
   NovelHostKey,
   NovelNoteSummary,
   NovelOutline,
+  NovelProgressItem,
   NovelRemoteInfo,
   NovelRemoteSaveResult,
   NovelRepoStatus,
@@ -195,6 +196,8 @@ export const novels = {
   reset: () => apiFetch<{ ok: boolean }>('/api/novels/reset', { method: 'POST' }),
   getProgress: (path: string) =>
     apiFetch<{ path: string; position: string | null }>(`/api/novels/progress${qs({ path })}`),
+  listProgress: (work?: string) =>
+    apiFetch<{ items: NovelProgressItem[] }>(`/api/novels/progress/list${qs({ work })}`),
   putProgress: (path: string, position: string) =>
     apiFetch<{ ok: boolean }>(`/api/novels/progress${qs({ path })}`, {
       method: 'PUT',

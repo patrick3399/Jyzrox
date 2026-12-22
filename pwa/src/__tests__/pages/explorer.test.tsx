@@ -280,7 +280,7 @@ describe('ExplorerWorkbench', () => {
     render(<ExplorerPage />)
 
     expect(screen.getByText('explorer.workbench')).toBeDefined()
-    expect(screen.getAllByText('Local').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('library.local').length).toBeGreaterThan(0)
     expect(screen.getAllByText('300 B').length).toBeGreaterThan(0)
   })
 
@@ -597,7 +597,7 @@ describe('ExplorerWorkbench', () => {
   it('desktop single click selects and double click enters a folder', async () => {
     const { default: ExplorerPage } = await import('@/app/explorer/page')
     render(<ExplorerPage />)
-    const localCards = screen.getAllByText('Local')
+    const localCards = screen.getAllByText('library.local')
     const contentCardLabel = localCards[localCards.length - 1]
 
     fireEvent.click(contentCardLabel)
@@ -616,7 +616,7 @@ describe('ExplorerWorkbench', () => {
     const { default: ExplorerPage } = await import('@/app/explorer/page')
     render(<ExplorerPage />)
     await waitFor(() => expect(window.matchMedia).toHaveBeenCalled())
-    const localCards = screen.getAllByText('Local')
+    const localCards = screen.getAllByText('library.local')
 
     fireEvent.click(localCards[localCards.length - 1])
     await waitFor(() =>
@@ -1441,6 +1441,148 @@ describe('ExplorerWorkbench', () => {
         expect(saved).toHaveLength(30)
         expect(saved[0][0]).toBe('/explorer?offset=16')
       })
+    })
+  })
+
+  describe('source names', () => {
+    const fanboxRoots = {
+      ...roots,
+      virtual: {
+        ...roots.virtual,
+        sources: [
+          {
+            id: 'fanbox',
+            label: 'fanbox',
+            gallery_count: 1,
+            logical_bytes: 10,
+            unique_cas_bytes: 10,
+          },
+          {
+            id: 'local:link',
+            label: 'local:link',
+            gallery_count: 1,
+            logical_bytes: 10,
+            unique_cas_bytes: 10,
+          },
+        ],
+      },
+    }
+
+    beforeEach(() => {
+      swrResponses['explorer-roots'] = {
+        data: fanboxRoots,
+        error: undefined,
+        isLoading: false,
+        mutate,
+      }
+    })
+
+    it('names a source tile by its site, not the raw API label', async () => {
+      const { default: ExplorerPage } = await import('@/app/explorer/page')
+      render(<ExplorerPage />)
+
+      expect(screen.getAllByText('Fanbox').length).toBeGreaterThan(0)
+      expect(screen.getAllByText('explorer.externalFolders').length).toBeGreaterThan(0)
+      expect(screen.queryByText('fanbox')).toBeNull()
+      expect(screen.queryByText('local:link')).toBeNull()
+    })
+
+    it('names a source node opened from a URL without a label', async () => {
+      currentParams = 'kind=source&id=fanbox'
+      const { default: ExplorerPage } = await import('@/app/explorer/page')
+      render(<ExplorerPage />)
+
+      expect(screen.getAllByText('Fanbox').length).toBeGreaterThan(0)
+      expect(screen.queryByText('fanbox')).toBeNull()
+    })
+
+    it('names a source node opened from an old URL carrying the raw label', async () => {
+      currentParams = 'kind=source&id=fanbox&label=fanbox'
+      const { default: ExplorerPage } = await import('@/app/explorer/page')
+      render(<ExplorerPage />)
+
+      expect(screen.getAllByText('Fanbox').length).toBeGreaterThan(0)
+      expect(screen.queryByText('fanbox')).toBeNull()
+    })
+  })
+
+  describe('artist display names', () => {
+    const artistRoots = {
+      ...roots,
+      virtual: {
+        ...roots.virtual,
+        artists: {
+          count: 2,
+          items: [
+            { id: 'pixiv:4270386', name: 'アフィン', gallery_count: 3 },
+            { id: 'pixiv:99', name: 'Re: Zero', gallery_count: 1 },
+          ],
+        },
+      },
+    }
+
+    beforeEach(() => {
+      swrResponses['explorer-roots'] = {
+        data: artistRoots,
+        error: undefined,
+        isLoading: false,
+        mutate,
+      }
+    })
+
+    it('shows an artist name unmodified when it contains a colon', async () => {
+      const { default: ExplorerPage } = await import('@/app/explorer/page')
+      render(<ExplorerPage />)
+
+      expect(screen.getAllByText('Re: Zero').length).toBeGreaterThan(0)
+      expect(screen.queryByText(' Zero')).toBeNull()
+    })
+
+    it('names an artist node opened from a URL without a label from roots', async () => {
+      currentParams = 'kind=artist&id=pixiv%3A4270386'
+      const { default: ExplorerPage } = await import('@/app/explorer/page')
+      render(<ExplorerPage />)
+
+      expect(screen.getAllByText('アフィン').length).toBeGreaterThan(0)
+      expect(screen.queryByText('pixiv:4270386')).toBeNull()
+    })
+
+    it('names an artist node opened with an old raw id label from roots', async () => {
+      currentParams = 'kind=artist&id=pixiv%3A4270386&label=pixiv%3A4270386'
+      const { default: ExplorerPage } = await import('@/app/explorer/page')
+      render(<ExplorerPage />)
+
+      expect(screen.getAllByText('アフィン').length).toBeGreaterThan(0)
+      expect(screen.queryByText('pixiv:4270386')).toBeNull()
+    })
+
+    it('drops the source prefix when the artist is missing from roots and has no label', async () => {
+      currentParams = 'kind=artist&id=pixiv%3A555'
+      const { default: ExplorerPage } = await import('@/app/explorer/page')
+      render(<ExplorerPage />)
+
+      expect(screen.getAllByText('555').length).toBeGreaterThan(0)
+      expect(screen.queryByText('pixiv:555')).toBeNull()
+    })
+
+    it('keeps a real label when the artist is missing from roots', async () => {
+      currentParams = 'kind=artist&id=pixiv%3A555&label=Someone'
+      const { default: ExplorerPage } = await import('@/app/explorer/page')
+      render(<ExplorerPage />)
+
+      expect(screen.getAllByText('Someone').length).toBeGreaterThan(0)
+    })
+
+    it('does not crash on an artist node while roots are still loading', async () => {
+      swrResponses['explorer-roots'] = {
+        data: undefined,
+        error: undefined,
+        isLoading: true,
+        mutate,
+      }
+      currentParams = 'kind=artist&id=pixiv%3A4270386'
+      const { default: ExplorerPage } = await import('@/app/explorer/page')
+      expect(() => render(<ExplorerPage />)).not.toThrow()
     })
   })
 })

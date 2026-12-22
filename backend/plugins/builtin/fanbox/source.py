@@ -204,7 +204,7 @@ class FanboxSourcePlugin(SourcePlugin):
         url_patterns=["fanbox.cc"],
         credential_schema=[],
         supported_sites=[
-            SiteInfo(domain="fanbox.cc", name="Pixiv Fanbox", source_id="fanbox", category="art", has_tags=True)
+            SiteInfo(domain="fanbox.cc", name="Fanbox", source_id="fanbox", category="art", has_tags=True)
         ],
         concurrency=1,
         semaphore_key="fanbox",

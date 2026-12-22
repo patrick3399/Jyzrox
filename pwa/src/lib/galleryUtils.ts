@@ -1,11 +1,9 @@
-import { t } from '@/lib/i18n'
 import type { Gallery } from '@/lib/types'
 import { sourceColorClass, sourceDisplayName } from '@/lib/sourceStyle'
 
 /** Badge label and colour of a library gallery's site (local imports get a translated label). */
 export function getSourceStyle(gallery: Pick<Gallery, 'source' | 'import_mode'>) {
-  const label = gallery.source === 'local' ? t('library.local') : sourceDisplayName(gallery.source)
-  return { label, className: sourceColorClass(gallery.source) }
+  return { label: sourceDisplayName(gallery.source), className: sourceColorClass(gallery.source) }
 }
 
 /**

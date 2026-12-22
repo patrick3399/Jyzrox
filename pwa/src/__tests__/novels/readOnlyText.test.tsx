@@ -17,7 +17,10 @@ const h = vi.hoisted(() => ({
     editable: false as boolean | undefined,
   },
 }))
-vi.mock('swr', () => ({ default: () => ({ data: h.file, isLoading: false }) }))
+vi.mock('swr', () => ({
+  default: () => ({ data: h.file, isLoading: false }),
+  mutate: vi.fn(),
+}))
 vi.mock('@/lib/api', () => ({
   api: {
     novels: {

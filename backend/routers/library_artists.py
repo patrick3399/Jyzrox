@@ -23,8 +23,8 @@ from services.cas import (
 )
 from services.cas import thumb_url as cas_thumb_url
 from services.gallery_sort import SORT_SPECS, Direction, natural_title_order, order_by
+from services.library_helpers import account_title_agg, blocked_gallery_filters
 from services.library_helpers import artist_display_name as _artist_display_name
-from services.library_helpers import blocked_gallery_filters
 from services.library_serializers import file_size as _file_size
 from services.library_serializers import is_pending as _is_pending
 from services.library_serializers import media_type as _media_type
@@ -50,6 +50,7 @@ async def list_artists(
         select(
             Gallery.artist_id,
             func.max(Gallery.uploader).label("artist_name"),
+            account_title_agg().label("account_title"),
             func.count().label("gallery_count"),
             func.coalesce(func.sum(Gallery.pages), 0).label("total_pages"),
             func.max(Gallery.added_at).label("latest_added_at"),
@@ -62,6 +63,7 @@ async def list_artists(
         base = base.having(
             or_(
                 func.max(Gallery.uploader).ilike(f"%{escape_like(q)}%", escape="\\"),
+                account_title_agg().ilike(f"%{escape_like(q)}%", escape="\\"),
                 Gallery.artist_id.ilike(f"%{escape_like(q)}%", escape="\\"),
             )
         )
@@ -115,7 +117,7 @@ async def list_artists(
         result.append(
             {
                 "artist_id": aid,
-                "artist_name": _artist_display_name(aid, r.artist_name),
+                "artist_name": _artist_display_name(aid, r.artist_name, r.account_title),
                 "source": src,
                 "gallery_count": r.gallery_count,
                 "total_pages": r.total_pages,
@@ -125,6 +127,21 @@ async def list_artists(
         )
 
     return {"artists": result, "total": total}
+
+
+@router.get("/artists/sources")
+async def list_artist_sources(
+    auth: dict = Depends(require_auth),
+    db: AsyncSession = Depends(get_db),
+):
+    """List the sites the caller can see artists from, as accepted by ``list_artists``'s ``source``.
+
+    Read from the ``artist_id`` prefix rather than ``Gallery.source``, because the
+    prefix is what that filter matches. Not cached: the answer depends on the caller.
+    """
+    stmt = select(Gallery.artist_id).where(Gallery.artist_id.contains(":"), gallery_access_filter(auth)).distinct()
+    artist_ids = (await db.execute(stmt)).scalars()
+    return {"sources": sorted({artist_id.split(":", 1)[0] for artist_id in artist_ids} - {""})}
 
 
 @router.get("/artists/{artist_id:path}/summary")
@@ -137,6 +154,7 @@ async def get_artist_summary(
     # Aggregate gallery-level fields
     agg_stmt = select(
         func.max(Gallery.uploader).label("artist_name"),
+        account_title_agg().label("account_title"),
         func.count().label("gallery_count"),
         func.coalesce(func.sum(Gallery.pages), 0).label("total_pages"),
         func.max(Gallery.added_at).label("latest_added_at"),
@@ -174,7 +192,7 @@ async def get_artist_summary(
 
     return {
         "artist_id": artist_id,
-        "artist_name": _artist_display_name(artist_id, agg_row.artist_name),
+        "artist_name": _artist_display_name(artist_id, agg_row.artist_name, agg_row.account_title),
         "source": source,
         "gallery_count": agg_row.gallery_count,
         "total_pages": agg_row.total_pages,

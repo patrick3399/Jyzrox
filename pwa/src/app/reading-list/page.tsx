@@ -8,6 +8,7 @@ import { useRouter } from 'next/navigation'
 import { api } from '@/lib/api'
 import { galleryHref } from '@/lib/galleryRoutes'
 import { t } from '@/lib/i18n'
+import { sourceDisplayName } from '@/lib/sourceStyle'
 import { useLocale } from '@/components/LocaleProvider'
 import { LoadingSpinner } from '@/components/LoadingSpinner'
 import { EmptyState } from '@/components/EmptyState'
@@ -87,7 +88,7 @@ export default function ReadingListPage() {
                 </p>
                 <div className="flex items-center gap-3 text-xs text-vault-text-muted mt-0.5">
                   <span>{g.pages}p</span>
-                  <span>{g.source}</span>
+                  <span>{sourceDisplayName(g.source)}</span>
                 </div>
               </div>
               <div className="shrink-0">

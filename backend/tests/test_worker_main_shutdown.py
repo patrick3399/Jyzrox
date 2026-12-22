@@ -124,3 +124,13 @@ async def test_repeated_sigterm_does_not_interrupt_a_shutdown_in_progress(monkey
 
     assert "interactive:shutdown-complete" in record
     assert done
+
+
+async def test_signal_records_the_stop_request_before_any_worker_shuts_down(monkeypatch, workers_and_record):
+    """On a host reboot Redis may be gone by the time shutdown() runs."""
+    entry, workers, record = workers_and_record
+    monkeypatch.setattr(entry, "record_stop_request", lambda: record.append("stop-recorded"), raising=False)
+
+    shutdown_by_signal, _ = await _signal_and_snapshot(entry, workers, record, signal.SIGTERM)
+
+    assert shutdown_by_signal[0] == "stop-recorded"

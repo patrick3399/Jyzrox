@@ -264,13 +264,10 @@ describe('E-Hentai canonical no-op and page intent', () => {
     await act(async () => pending)
   })
 
-  it('uses one atomic commitQuery path for uploader and watched-search intents', () => {
+  it('uses one atomic commitQuery path for watched-search intents', () => {
     const source = readFileSync(resolve(process.cwd(), 'src/app/e-hentai/page.tsx'), 'utf8')
-    const uploaderBody = source.match(/const searchUploader = useCallback\(([\s\S]*?)\n  \)/)?.[1]
     const watchedBody = source.match(/const openWatchedSearch = useCallback\(([\s\S]*?)\n  \)/)?.[1]
 
-    expect(uploaderBody).toContain('commitSearch(value)')
-    expect(uploaderBody).not.toContain("actions.setTab('search')")
     expect(watchedBody).toContain('commitSearch(value)')
     expect(watchedBody).not.toContain("actions.setTab('search')")
   })

@@ -27,6 +27,7 @@ const { putProgress, putPrefs } = h
 
 vi.mock('swr', () => ({
   default: () => ({ data: h.mockFile, isLoading: false }),
+  mutate: vi.fn(),
 }))
 
 vi.mock('@/lib/api', () => ({
@@ -42,6 +43,11 @@ vi.mock('@/lib/api', () => ({
 }))
 
 import { Reader } from '@/components/novels/Reader'
+
+// Font / theme controls live in the reader-settings popover (novel UX P2): open it first.
+function openSettings() {
+  fireEvent.click(screen.getByRole('button', { name: 'novels.readerSettings' }))
+}
 
 describe('Reader', () => {
   beforeEach(() => {
@@ -62,6 +68,7 @@ describe('Reader', () => {
 
   it('changing font size updates the rendered size and persists', () => {
     render(<Reader path="作品A/第01章.md" />)
+    openSettings()
     const before = screen.getByTestId('reader-font-size').textContent
     fireEvent.click(screen.getByRole('button', { name: 'novels.fontSize +' }))
     const after = screen.getByTestId('reader-font-size').textContent
@@ -71,16 +78,24 @@ describe('Reader', () => {
 
   it('switching theme updates the reader data-theme attribute', () => {
     render(<Reader path="作品A/第01章.md" />)
+    openSettings()
     fireEvent.click(screen.getByRole('button', { name: 'novels.themeLight' }))
     expect(screen.getByTestId('reader-content').getAttribute('data-theme')).toBe('light')
   })
 
-  it('scrolling reports progress after debounce', () => {
+  it('scrolling reports progress after debounce (once the restore step finished)', async () => {
     render(<Reader path="作品A/第01章.md" />)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50)
+    })
+    putProgress.mockClear()
     act(() => {
       window.dispatchEvent(new Event('scroll'))
       vi.advanceTimersByTime(1000)
     })
-    expect(putProgress).toHaveBeenCalledWith('作品A/第01章.md', expect.stringContaining('act:'))
+    expect(putProgress).toHaveBeenCalledWith(
+      '作品A/第01章.md',
+      expect.stringMatching(/^(line:\d+\|)?act:\d+\|pct:\d+$/),
+    )
   })
 })

@@ -5,25 +5,29 @@ import { ChevronUp, ChevronDown, Trash2, Search } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { t } from '@/lib/i18n'
+import { sourceDisplayName } from '@/lib/sourceStyle'
 import { CredentialAccounts, sanitizeAccountName } from '@/components/CredentialAccounts'
 import type { Credentials } from '@/lib/types'
 import { Button } from '@/components/ui/button'
 import { inputClass } from '@/components/credentials/shared'
 
-// Sources that have their own credential section; the generic site list must not repeat them.
-const NON_GENERIC_SOURCES = new Set(['ehentai', 'pixiv', 'saucenao'])
+// SauceNAO keeps an API key in the credential store but has its own section.
+const SAUCENAO_SOURCE = 'saucenao'
 
 // ── SiteCredentialSection ──────────────────────────────────────────────────
 
 export function SiteCredentialSection({
   credentials,
   credLoading,
+  excludedSources,
   onCredentialsChange,
   onRefresh,
   accountsRefreshKey,
 }: {
   credentials: Credentials | null
   credLoading: boolean
+  /** Sources that already have a section of their own on the page; the generic list must not repeat them. */
+  excludedSources: string[]
   onCredentialsChange: (next: Credentials) => void
   onRefresh: () => void
   accountsRefreshKey: number
@@ -49,7 +53,10 @@ export function SiteCredentialSection({
 
   const genericSites = credentials
     ? Object.entries(credentials).filter(
-        ([source]) => !NON_GENERIC_SOURCES.has(source) && credentials[source].configured,
+        ([source]) =>
+          source !== SAUCENAO_SOURCE &&
+          !excludedSources.includes(source) &&
+          credentials[source].configured,
       )
     : []
 
@@ -105,7 +112,7 @@ export function SiteCredentialSection({
           account: accountName || undefined,
         })
       }
-      toast.success(t('credentials.savedSite', { source }))
+      toast.success(t('credentials.savedSite', { source: sourceDisplayName(source) }))
       onRefresh()
       setAccountName('')
       // Reset form
@@ -123,11 +130,11 @@ export function SiteCredentialSection({
   }
 
   const handleClear = async (source: string) => {
-    if (!confirm(t('credentials.clearConfirm', { source }))) return
+    if (!confirm(t('credentials.clearConfirm', { source: sourceDisplayName(source) }))) return
     setClearingSource(source)
     try {
       await api.settings.deleteCredential(source)
-      toast.success(t('credentials.cleared', { source }))
+      toast.success(t('credentials.cleared', { source: sourceDisplayName(source) }))
       if (credentials) {
         const next = { ...credentials }
         delete next[source]
@@ -194,7 +201,9 @@ export function SiteCredentialSection({
                       <div className="flex items-center justify-between bg-vault-input px-3 py-2">
                         <button
                           onClick={() => setExpandedSource(expanded ? null : source)}
-                          aria-label={t('credentials.showAccounts', { source })}
+                          aria-label={t('credentials.showAccounts', {
+                            source: sourceDisplayName(source),
+                          })}
                           aria-expanded={expanded}
                           className="flex-1 min-w-0 flex items-center gap-2 text-left"
                         >
@@ -205,7 +214,7 @@ export function SiteCredentialSection({
                           )}
                           <span className="w-1.5 h-1.5 rounded-full bg-green-500 shrink-0" />
                           <span className="text-sm text-vault-text font-medium truncate">
-                            {source}
+                            {sourceDisplayName(source)}
                           </span>
                           {status.account && (
                             <span className="text-xs text-vault-text-muted truncate">
@@ -226,7 +235,9 @@ export function SiteCredentialSection({
                             onClick={() => handleClear(source)}
                             disabled={clearingSource === source}
 
-                            aria-label={t('credentials.clearConfirm', { source })}
+                            aria-label={t('credentials.clearConfirm', {
+                              source: sourceDisplayName(source),
+                            })}
                           >
                             {clearingSource === source ? <span>...</span> : <Trash2 size={13} />}
                           </Button>
@@ -238,9 +249,13 @@ export function SiteCredentialSection({
                             source={source}
                             refreshKey={accountsRefreshKey}
                             onChanged={onRefresh}
-                            title={t('credentials.accountsOf', { source })}
+                            title={t('credentials.accountsOf', {
+                              source: sourceDisplayName(source),
+                            })}
                             onAddAccount={() => handleAddAccountTo(source)}
-                            addAccountLabel={t('credentials.addAccountTo', { source })}
+                            addAccountLabel={t('credentials.addAccountTo', {
+                              source: sourceDisplayName(source),
+                            })}
                           />
                         </div>
                       )}
@@ -311,7 +326,7 @@ export function SiteCredentialSection({
                 {existingTarget && (
                   <p className="text-xs text-vault-accent mt-1">
                     {t('credentials.existingSiteHint', {
-                      source: targetSource,
+                      source: sourceDisplayName(targetSource),
                       account: existingTarget.account ?? '',
                     })}
                   </p>

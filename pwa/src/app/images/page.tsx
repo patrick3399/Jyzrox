@@ -13,6 +13,7 @@ import { TimelineScrubber } from '@/components/TimelineScrubber'
 import { ImageContextMenu } from '@/components/Reader/ImageContextMenu'
 import { LazySauceNaoModal } from '@/components/LazyDialogs'
 import { t } from '@/lib/i18n'
+import { sourceDisplayName } from '@/lib/sourceStyle'
 import { api } from '@/lib/api'
 import { readerHref } from '@/lib/galleryRoutes'
 import { toast } from 'sonner'
@@ -20,18 +21,6 @@ import { Heart } from 'lucide-react'
 import type { BrowseImage } from '@/lib/types'
 import { PageContainer } from '@/components/layout/PageContainer'
 import { PageHeader } from '@/components/layout/PageHeader'
-
-function sourceDisplayName(value: string): string {
-  const STATIC: Record<string, string> = {
-    ehentai: 'E-Hentai',
-    pixiv: 'Pixiv',
-    local: t('library.local'),
-    gallery_dl: 'gallery-dl',
-  }
-  if (value === 'local:link') return t('explorer.externalFolders')
-  if (value === 'local:copy') return t('explorer.jyzroxImport')
-  return STATIC[value] ?? value
-}
 
 export default function ImageBrowserPage() {
   return (

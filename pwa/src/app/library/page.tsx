@@ -44,6 +44,7 @@ import {
 } from '@/lib/libraryLayout'
 import { saveLibraryDensityOverride, type GridDensityPreference } from '@/lib/uiPreferences'
 import { libraryFilterChips, type LibraryFilterChipKey } from '@/lib/libraryFilterChips'
+import { sourceDisplayName } from '@/lib/sourceStyle'
 import { useDisplayPreferences } from '@/hooks/useDisplayPreferences'
 import { useLibraryDensityOverride } from '@/hooks/useLibraryDensityOverride'
 import { useScrollReveal } from '@/hooks/useScrollReveal'
@@ -216,23 +217,11 @@ function LibraryContent() {
     setFilter('dir', next === defaultSortDirection(sortValue) ? null : next)
   }
 
-  const sourceDisplayLabel = (value: string, fallback: string) =>
-    value === 'local:link'
-      ? t('explorer.externalFolders')
-      : value === 'local:copy'
-        ? t('explorer.jyzroxImport')
-        : fallback
-
   const sourceOptions = useMemo<FacetOption[]>(
     () =>
       (facets?.sources ?? []).map((opt) => ({
         value: opt.value,
-        label:
-          opt.value === 'local:link'
-            ? t('explorer.externalFolders')
-            : opt.value === 'local:copy'
-              ? t('explorer.jyzroxImport')
-              : opt.label,
+        label: sourceDisplayName(opt.value),
         count: opt.count,
       })),
     [facets],
@@ -257,11 +246,7 @@ function LibraryContent() {
   const categorySelection = facetSelection(parsed, 'category')
 
   const filterChips = libraryFilterChips(parsed, {
-    sourceLabel: (combined) =>
-      sourceDisplayLabel(
-        combined,
-        facets?.sources.find((opt) => opt.value === combined)?.label ?? combined,
-      ),
+    sourceLabel: sourceDisplayName,
     collectionName: (id) => collectionsData?.collections.find((c) => c.id === id)?.name,
     sortLabel: (value) => SORT_OPTIONS.find((opt) => opt.value === value)?.label() ?? value,
   })

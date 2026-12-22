@@ -81,3 +81,70 @@ describe('Editor', () => {
     expect((screen.getByLabelText('novels.edit') as HTMLTextAreaElement).value).toBe('draft body')
   })
 })
+
+describe('Editor 409 conflict resolution', () => {
+  const conflictResult = {
+    ok: false,
+    status: 409,
+    conflict: { current: 'server body', current_sha: 'sha-999' },
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    h.writeFile.mockReset() // drop unconsumed mockResolvedValueOnce entries between tests
+    window.localStorage.clear()
+  })
+
+  it('after a 409, "overwrite" re-saves the user text with base_sha = the conflict current_sha', async () => {
+    h.writeFile
+      .mockResolvedValueOnce(conflictResult)
+      .mockResolvedValueOnce({ ok: true, head: 'sha-1000', pushed: true })
+    const onSaved = vi.fn()
+    render(<Editor path="作品A/第01章.md" onSaved={onSaved} onCancel={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText('novels.edit'), { target: { value: 'my version' } })
+    fireEvent.click(screen.getByRole('button', { name: 'novels.save' }))
+    await screen.findByText('novels.staleConflict')
+
+    fireEvent.click(screen.getByRole('button', { name: 'novels.conflictOverwrite' }))
+    await waitFor(() => expect(h.writeFile).toHaveBeenCalledTimes(2))
+    expect(h.writeFile.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ content: 'my version', base_sha: 'sha-100' }),
+    )
+    expect(h.writeFile.mock.calls[1][0]).toEqual(
+      expect.objectContaining({ content: 'my version', base_sha: 'sha-999' }),
+    )
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
+  })
+
+  it('after a 409, "load latest" puts the server text in the textarea, clears the panel, and the next save uses the server sha', async () => {
+    h.writeFile
+      .mockResolvedValueOnce(conflictResult)
+      .mockResolvedValueOnce({ ok: true, head: 'sha-1000', pushed: true })
+    render(<Editor path="作品A/第01章.md" onSaved={vi.fn()} onCancel={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText('novels.edit'), { target: { value: 'my version' } })
+    fireEvent.click(screen.getByRole('button', { name: 'novels.save' }))
+    await screen.findByText('novels.staleConflict')
+
+    fireEvent.click(screen.getByRole('button', { name: 'novels.conflictLoadLatest' }))
+    expect((screen.getByLabelText('novels.edit') as HTMLTextAreaElement).value).toBe('server body')
+    expect(screen.queryByText('novels.staleConflict')).toBeNull()
+    // loading the latest does not itself save
+    expect(h.writeFile).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'novels.save' }))
+    await waitFor(() => expect(h.writeFile).toHaveBeenCalledTimes(2))
+    expect(h.writeFile.mock.calls[1][0]).toEqual(
+      expect.objectContaining({ content: 'server body', base_sha: 'sha-999' }),
+    )
+  })
+
+  it('the conflict panel only offers the two resolution buttons once a 409 happened', async () => {
+    h.writeFile.mockResolvedValueOnce(conflictResult)
+    render(<Editor path="作品A/第01章.md" onSaved={vi.fn()} onCancel={vi.fn()} />)
+    expect(screen.queryByRole('button', { name: 'novels.conflictOverwrite' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'novels.save' }))
+    await screen.findByText('novels.staleConflict')
+    expect(screen.getByRole('button', { name: 'novels.conflictOverwrite' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'novels.conflictLoadLatest' })).toBeInTheDocument()
+  })
+})

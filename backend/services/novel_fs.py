@@ -30,8 +30,9 @@ _IMAGE_TYPES = {
     ".gif": "image/gif",
     ".avif": "image/avif",
 }
-# Plain first prose line of a chapter: `第N章` or `第N章：標題` (digits or CJK numerals).
-_CHAPTER_TITLE = re.compile(r"^第(?:\d+|[零〇一二三四五六七八九十百千兩两]+)章(?:\s*[:：].*)?$")
+# Plain first prose line of a chapter: `第N章` or `第N章：標題` (digits or CJK
+# numerals), or the same with 季 for a season-sized chapter.
+_CHAPTER_TITLE = re.compile(r"^第(?:\d+|[零〇一二三四五六七八九十百千兩两]+)[章季](?:\s*[:：].*)?$")
 _H1 = re.compile(r"^#\s+(.*)$", re.MULTILINE)
 _WS = re.compile(r"\s+")
 
@@ -194,7 +195,7 @@ def _work_dir_of(repo_root: str | Path, work: str) -> tuple[Path, Path]:
 
 
 def chapter_title(body: str) -> str | None:
-    """The chapter's plain title line (`第N章` / `第N章：標題`), else None.
+    """The chapter's plain title line (`第N章` / `第N章：標題`, or 季), else None.
 
     Only the first non-blank line of the body counts and only the plain shape:
     a decorated line (`### 第一章：…`, `**第一章：…**`) is None, as FORMAT.md

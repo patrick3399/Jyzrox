@@ -144,40 +144,45 @@ async def download_eh_gallery(
         async def _download_one(page_num: int, ptoken: str) -> None:
             nonlocal downloaded, fetched
 
-            # Check cancellation before queuing
-            if await _check_cancel():
-                raise asyncio.CancelledError()
-
-            # Already held in the DB — count it as present and fetch nothing.
-            # No on_file: there is no file to import, and the Image row exists.
-            if page_num in skip_set:
-                async with lock:
-                    downloaded += 1
-                    if on_progress:
-                        await on_progress(downloaded, total_pages)
-                return
-
-            # Check if file already exists (resume support)
-            existing = list(output_dir.glob(f"{page_num:04d}.*"))
-            if existing:
-                if on_file is not None:
-                    await on_file(existing[0])
-                async with lock:
-                    downloaded += 1
-                    # A resumed file is handed to the importer, so it is progress.
-                    fetched += 1
-                    if on_progress:
-                        await on_progress(downloaded, total_pages)
-                return
-
-            # Soft-pause: let in-flight downloads finish, block new ones
-            while pause_check is not None and await pause_check():
+            # The slot covers the cancel/pause checks too. Every page task starts at
+            # once and those checks hit Redis, whose pool is unbounded and never
+            # shrinks: checking first opened one connection per page and left the
+            # worker out of file descriptors. It also let every page pass the pause
+            # check up front, so a pause requested mid-run had no effect.
+            async with sem:
+                # Check cancellation before doing any work
                 if await _check_cancel():
                     raise asyncio.CancelledError()
-                await asyncio.sleep(0.5)
 
-            async with sem:
-                # Check cancellation again after acquiring semaphore
+                # Already held in the DB — count it as present and fetch nothing.
+                # No on_file: there is no file to import, and the Image row exists.
+                if page_num in skip_set:
+                    async with lock:
+                        downloaded += 1
+                        if on_progress:
+                            await on_progress(downloaded, total_pages)
+                    return
+
+                # Check if file already exists (resume support)
+                existing = list(output_dir.glob(f"{page_num:04d}.*"))
+                if existing:
+                    if on_file is not None:
+                        await on_file(existing[0])
+                    async with lock:
+                        downloaded += 1
+                        # A resumed file is handed to the importer, so it is progress.
+                        fetched += 1
+                        if on_progress:
+                            await on_progress(downloaded, total_pages)
+                    return
+
+                # Soft-pause: let in-flight downloads finish, block new ones
+                while pause_check is not None and await pause_check():
+                    if await _check_cancel():
+                        raise asyncio.CancelledError()
+                    await asyncio.sleep(0.5)
+
+                # Check again: a cancel also ends the pause above
                 if await _check_cancel():
                     raise asyncio.CancelledError()
 

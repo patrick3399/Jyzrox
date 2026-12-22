@@ -135,7 +135,7 @@ async def get_gallery_previews(
     if cached:
         return JSONResponse(
             content={"gid": gid, "previews": cached},
-            headers={"Cache-Control": "private, max-age=3600"},
+            headers={"Cache-Control": f"private, max-age={cache.TTL_PREVIEW_URLS}"},
         )
 
     client = await _make_client()
@@ -157,7 +157,7 @@ async def get_gallery_previews(
     await cache.set_preview_cache(gid, str_previews)
     return JSONResponse(
         content={"gid": gid, "previews": str_previews},
-        headers={"Cache-Control": "private, max-age=3600"},
+        headers={"Cache-Control": f"private, max-age={cache.TTL_PREVIEW_URLS}"},
     )
 
 
@@ -180,7 +180,7 @@ async def get_gallery_images(
         previews = await cache.get_preview_cache(gid) or {}
         return JSONResponse(
             content={"gid": gid, "images": token_map, "previews": previews},
-            headers={"Cache-Control": "private, max-age=86400"},  # 24h — pTokens are stable
+            headers={"Cache-Control": f"private, max-age={cache.TTL_PREVIEW_URLS}"},
         )
 
     # Need total page count — check gallery cache first
@@ -210,7 +210,7 @@ async def get_gallery_images(
     await cache.set_preview_cache(gid, str_previews)
     return JSONResponse(
         content={"gid": gid, "images": str_map, "previews": str_previews},
-        headers={"Cache-Control": "private, max-age=86400"},
+        headers={"Cache-Control": f"private, max-age={cache.TTL_PREVIEW_URLS}"},
     )
 
 

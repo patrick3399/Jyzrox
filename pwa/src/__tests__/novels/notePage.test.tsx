@@ -20,6 +20,8 @@ const ENCODED_SEGMENTS = DECODED.map(encodeURIComponent)
 
 vi.mock('next/navigation', () => ({
   useParams: () => ({ path: ENCODED_SEGMENTS }),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
+  usePathname: () => '/novels/note/x',
 }))
 
 // SWR mock that actually invokes the fetcher with its key, so we can assert

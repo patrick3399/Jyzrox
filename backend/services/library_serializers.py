@@ -19,6 +19,7 @@ from services.cas import (
 )
 from services.cas import thumb_srcset as cas_thumb_srcset
 from services.cas import thumb_url as cas_thumb_url
+from services.library_helpers import account_gallery_title
 from services.library_helpers import artist_display_name as _artist_display_name
 from services.media_formats import media_type_for_extension
 
@@ -120,7 +121,7 @@ def serialize_gallery(
         "in_reading_list": in_reading_list,
         "uploader": g.uploader,
         "artist_id": g.artist_id,
-        "artist_name": _artist_display_name(g.artist_id, g.uploader),
+        "artist_name": _artist_display_name(g.artist_id, g.uploader, account_gallery_title(g)),
         "download_status": g.download_status,
         "import_mode": g.import_mode,
         "tags_array": g.tags_array or [],

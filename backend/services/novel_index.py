@@ -3,10 +3,10 @@
 Pure builders (repo root in, plain records out) plus async persistence.
 STAB-003: importable by routers and workers; never imports routers.
 
-Entity model (corpus fit 2026-11-05): an entity is a `設定-<name>v<N>.md` note;
-the highest version of a name within a work is the canonical one and the only
-one that collects mentions. `setting*.md` world documents are scanned only for
-explicit `aliases:` frontmatter. Mentions never cross works.
+Entity model (ADR 0029): every `設定-<name>.md` note is indexed as the file it
+is. A `v<N>` suffix is part of the filename, not a precedence: `v1` and `v2`
+both keep their names and collect mentions. `setting*.md` world documents are
+scanned only for explicit `aliases:` frontmatter. Mentions never cross works.
 """
 
 from __future__ import annotations
@@ -20,16 +20,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from db.models import NovelLink, NovelMention, NovelNote
 from services import novel_format, novel_fs
 
-# `設定-<name>` with an optional trailing `v<N>` version.
-_SETTING_STEM = re.compile(r"^設定-(?P<name>.+?)(?:v(?P<ver>\d+))?$")
+# `設定-<name>`; a trailing `v<N>` is dropped because prose never spells it.
+_SETTING_STEM = re.compile(r"^設定-(?P<name>.+?)(?:v\d+)?$")
 
 
-def entity_of(stem: str) -> tuple[str, int] | None:
-    """(entity name, version) of a `設定-` note stem; None for anything else."""
+def entity_name(stem: str) -> str | None:
+    """The name a `設定-` note stem gives in prose; None for anything else."""
     m = _SETTING_STEM.match(stem)
-    if not m:
-        return None
-    return m["name"], int(m["ver"] or 0)
+    return m["name"] if m else None
 
 
 def _dedupe(names: list[str]) -> list[str]:
@@ -48,29 +46,13 @@ def _frontmatter_aliases(fm: dict) -> list[str]:
 
 
 def build_note_records(repo_root: str | Path) -> list[dict]:
-    notes = novel_fs.list_notes(repo_root)
-    # Highest version per (work, entity name) is canonical.
-    best: dict[tuple[str, str], tuple[int, str]] = {}
-    for note in notes:
-        ent = entity_of(Path(note["path"]).stem)
-        if ent is None:
-            continue
-        key = (note["work"], ent[0])
-        if key not in best or ent[1] > best[key][0]:
-            best[key] = (ent[1], note["path"])
-    canonical = {path for _, path in best.values()}
-
     recs: list[dict] = []
-    for note in notes:
+    for note in novel_fs.list_notes(repo_root):
         text = novel_fs.read_file(repo_root, note["path"])
         fm, _ = novel_fs.parse_frontmatter(text)
-        ent = entity_of(Path(note["path"]).stem)
-        if note["path"] in canonical:
-            aliases = _dedupe([ent[0], *_frontmatter_aliases(fm)]) if ent else []
-        elif ent is None:
-            aliases = _dedupe(_frontmatter_aliases(fm))  # world doc: opt-in only
-        else:
-            aliases = []  # superseded version of an entity
+        # A world doc has no name in its filename: explicit aliases only.
+        name = entity_name(Path(note["path"]).stem)
+        aliases = _dedupe([name or "", *_frontmatter_aliases(fm)])
         recs.append(
             {
                 "file_path": note["path"],
@@ -113,30 +95,31 @@ def build_link_records(repo_root: str | Path) -> list[dict]:
 
 def scan_mentions(repo_root: str | Path) -> list[dict]:
     """Body-text scan of main chapters, per work: count each entity's names per
-    chapter and record the first offset.
+    chapter and record the first offset. A name declared by several files counts
+    for each of them.
 
     One alternation regex per work (corpus ~2 MB of markdown). Longest aliases
     first so overlapping names prefer the longer match.
     """
-    by_work: dict[str, dict[str, str]] = {}
+    by_work: dict[str, dict[str, list[str]]] = {}
     for n in build_note_records(repo_root):
         for a in n["aliases"]:
-            by_work.setdefault(n["work"], {}).setdefault(a, n["file_path"])
+            by_work.setdefault(n["work"], {}).setdefault(a, []).append(n["file_path"])
     out: list[dict] = []
     for w in novel_fs.list_works(repo_root):
-        alias_to_note = by_work.get(w["name"])
-        if not alias_to_note:
+        alias_to_notes = by_work.get(w["name"])
+        if not alias_to_notes:
             continue
-        aliases = sorted(alias_to_note, key=len, reverse=True)
+        aliases = sorted(alias_to_notes, key=len, reverse=True)
         pattern = re.compile("|".join(re.escape(a) for a in aliases))
         for ch in novel_fs.list_chapters(repo_root, w["name"]):
             text = novel_fs.read_file(repo_root, ch["path"])
             counts: dict[str, int] = {}
             first: dict[str, int] = {}
             for m in pattern.finditer(text):
-                note_path = alias_to_note[m.group(0)]
-                counts[note_path] = counts.get(note_path, 0) + 1
-                first.setdefault(note_path, m.start())
+                for note_path in alias_to_notes[m.group(0)]:
+                    counts[note_path] = counts.get(note_path, 0) + 1
+                    first.setdefault(note_path, m.start())
             for note_path, cnt in counts.items():
                 out.append(
                     {

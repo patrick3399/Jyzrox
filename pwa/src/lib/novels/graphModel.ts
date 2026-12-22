@@ -6,6 +6,7 @@
  * Attribution retained per the MIT licence.
  */
 import type { NovelGraph } from '@/lib/api'
+import { novelChapterHref, novelNoteHref } from '@/lib/novels'
 
 export interface GraphNode {
   id: string
@@ -67,4 +68,15 @@ export function neighborhood(graph: GraphData, centerId: string, depth: number):
       (l) => visible.has(linkEnd(l.source)) && visible.has(linkEnd(l.target)),
     ),
   }
+}
+
+/**
+ * In-app href for a graph node. Note ids are note paths; chapter ids are repo-relative
+ * file paths (`<work>/…/<file>.md|.txt`): work = first segment, stem = file name sans extension.
+ */
+export function graphNodeHref(node: { id: string; type: 'note' | 'chapter' }): string {
+  if (node.type === 'note') return novelNoteHref(node.id)
+  const work = node.id.split('/')[0]
+  const file = node.id.slice(node.id.lastIndexOf('/') + 1)
+  return novelChapterHref(work, file.replace(/\.(md|txt)$/, ''), node.id)
 }

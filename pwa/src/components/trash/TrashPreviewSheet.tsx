@@ -5,6 +5,7 @@ import useSWRInfinite from 'swr/infinite'
 import { ImageOff, RotateCcw, Trash2 } from 'lucide-react'
 import { api } from '@/lib/api'
 import { t, formatBytes } from '@/lib/i18n'
+import { sourceDisplayName } from '@/lib/sourceStyle'
 import { galleryHref } from '@/lib/galleryRoutes'
 import type { TrashGallery, TrashPreview } from '@/lib/types'
 import { AppImage } from '@/components/AppImage'
@@ -50,7 +51,7 @@ function PreviewBody({ gallery }: { gallery: TrashGallery }) {
           {g.title || g.title_jpn || `${g.source}/${g.source_id}`}
         </p>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-vault-text-muted">
-          <span>{g.source}</span>
+          <span>{sourceDisplayName(g.source)}</span>
           <span>{t('queue.previewPages', { count: String(g.pages || 0) })}</span>
           {first && (
             <span>

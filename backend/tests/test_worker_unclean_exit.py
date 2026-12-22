@@ -18,6 +18,8 @@ missed report, never a false one.
 
 from unittest.mock import AsyncMock
 
+import pytest
+
 
 class TestDetectUncleanExit:
     async def test_marker_left_behind_reports_the_previous_run(self):
@@ -115,3 +117,84 @@ class TestRunMarkerLifecycle:
         marker = json.loads(redis.set.await_args.args[1])
         assert marker["started_at"] == started_at
         assert marker["last_anon_mb"] == 1904.2
+
+
+class TestRequestedStopIsNotReported:
+    """A host reboot stops every container at once, and Redis usually goes first.
+
+    Confirmed 2026-12-22: shutdown() then fails to delete the marker, so every
+    reboot reported a worker that had in fact stopped in order. The stop request
+    is recorded in a container-local file instead, which survives the reboot.
+    """
+
+    @pytest.fixture(autouse=True)
+    def stop_file(self, tmp_path, monkeypatch):
+        import worker.liveness as liveness
+
+        path = tmp_path / "stop-requested"
+        monkeypatch.setattr(liveness, "STOP_REQUEST_FILE", path, raising=False)
+        monkeypatch.setattr(liveness, "_started_at", None)
+        return path
+
+    @staticmethod
+    def _redis(store: dict):
+        redis = AsyncMock()
+
+        async def set_(key, value, ex=None):
+            store[key] = value
+
+        async def delete(key):
+            store.pop(key, None)
+
+        redis.set.side_effect = set_
+        redis.get.side_effect = lambda key: store.get(key)
+        redis.delete.side_effect = delete
+        return redis
+
+    async def test_requested_stop_with_redis_already_gone_is_not_reported(self):
+        from worker.liveness import clear_run_marker, detect_unclean_exit, record_stop_request, start_run_marker
+
+        store: dict = {}
+        await start_run_marker(self._redis(store))
+        record_stop_request()
+        gone = AsyncMock()
+        gone.delete.side_effect = ConnectionError("redis stopped first")
+        await clear_run_marker(gone)
+        assert store, "precondition: the marker is still in Redis"
+
+        assert await detect_unclean_exit(self._redis(store)) is None
+        assert not store, "the marker is consumed, so the next boot does not report it either"
+
+    async def test_kill_without_stop_request_is_still_reported(self):
+        from worker.liveness import detect_unclean_exit, start_run_marker
+
+        store: dict = {}
+        await start_run_marker(self._redis(store))
+
+        assert await detect_unclean_exit(self._redis(store)) is not None
+
+    async def test_stop_file_from_an_earlier_run_does_not_hide_a_later_kill(self):
+        from worker.liveness import detect_unclean_exit, record_stop_request, start_run_marker
+
+        store: dict = {}
+        redis = self._redis(store)
+        await start_run_marker(redis)
+        record_stop_request()
+        await start_run_marker(redis)  # a later run, killed without a stop request
+
+        assert await detect_unclean_exit(redis) is not None
+
+    async def test_unwritable_stop_file_does_not_break_the_signal_handler(self, monkeypatch, tmp_path):
+        import worker.liveness as liveness
+
+        await liveness.start_run_marker(self._redis({}))
+        monkeypatch.setattr(liveness, "STOP_REQUEST_FILE", tmp_path / "missing" / "f")
+
+        liveness.record_stop_request()  # must not raise
+
+    async def test_stop_before_the_run_opened_writes_nothing(self, stop_file):
+        from worker.liveness import record_stop_request
+
+        record_stop_request()
+
+        assert not stop_file.exists()

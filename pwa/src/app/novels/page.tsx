@@ -1,14 +1,15 @@
 'use client'
 
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { BookText, NotebookText, Plus, Search, Share2 } from 'lucide-react'
+import { BookText, NotebookText, Play, Plus, Search, Share2 } from 'lucide-react'
 import useSWR, { mutate } from 'swr'
 import { api } from '@/lib/api'
 import { novelChapterHref } from '@/lib/novels'
 import { t } from '@/lib/i18n'
 import { useLocale } from '@/components/LocaleProvider'
+import { useScrollRestore } from '@/hooks/useScrollRestore'
 import { useProfile } from '@/hooks/useProfile'
 import { hasRole } from '@/lib/pageRegistry'
 import { LoadingSpinner } from '@/components/LoadingSpinner'
@@ -26,7 +27,21 @@ export default function NovelsPage() {
   const { data: profile } = useProfile()
   const canEdit = hasRole(profile?.role, 'member')
   const [showCreate, setShowCreate] = useState(false)
+  const { data: progress } = useSWR('novel-progress-all', () => api.novels.listProgress())
   const works = data?.works ?? []
+  // Most recently read file per work (a work's files live under `<work>/`).
+  const lastRead = useMemo(() => {
+    const items = [...(progress?.items ?? [])].sort((a, b) =>
+      a.updated_at < b.updated_at ? 1 : a.updated_at > b.updated_at ? -1 : 0,
+    )
+    const map = new Map<string, string>()
+    for (const w of data?.works ?? []) {
+      const hit = items.find((i) => i.path.startsWith(`${w.name}/`))
+      if (hit) map.set(w.name, hit.path)
+    }
+    return map
+  }, [progress, data?.works])
+  useScrollRestore('novel-scroll:works', works.length > 0, { persist: true })
 
   const goToChapter = (work: string, chapter: string, path: string) => {
     router.push(novelChapterHref(work, chapter, path))
@@ -90,19 +105,43 @@ export default function NovelsPage() {
         <EmptyState icon={BookText} title={t('novels.noWorks')} />
       ) : (
         <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          {works.map((w) => (
-            <li key={w.name}>
-              <Link
-                href={`/novels/${encodeURIComponent(w.name)}`}
-                className="flex items-center justify-between rounded-lg border border-vault-border bg-vault-card px-4 py-3 transition-colors hover:border-vault-accent"
-              >
-                <span className="truncate font-medium text-vault-text">{w.name}</span>
-                <span className="ml-2 shrink-0 text-sm text-vault-text-muted">
-                  {t('novels.chapterCount', { count: w.chapter_count })}
-                </span>
-              </Link>
-            </li>
-          ))}
+          {works.map((w) => {
+            const lastPath = lastRead.get(w.name)
+            const stem = lastPath
+              ? (lastPath.split('/').pop() ?? lastPath).replace(/\.(md|txt)$/, '')
+              : ''
+            return (
+              <li key={w.name} className="flex items-stretch gap-2">
+                <Link
+                  href={`/novels/${encodeURIComponent(w.name)}`}
+                  className="flex min-w-0 flex-1 items-center justify-between rounded-lg border border-vault-border bg-vault-card px-4 py-3 transition-colors hover:border-vault-accent"
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate font-medium text-vault-text">{w.name}</span>
+                    {lastPath && (
+                      <span className="block truncate text-xs text-vault-text-muted">
+                        {t('novels.lastRead', { chapter: stem })}
+                      </span>
+                    )}
+                  </span>
+                  <span className="ml-2 shrink-0 text-sm text-vault-text-muted">
+                    {t('novels.chapterCount', { count: w.chapter_count })}
+                  </span>
+                </Link>
+                {lastPath && (
+                  <Link
+                    href={novelChapterHref(w.name, stem, lastPath)}
+                    data-testid={`continue-${w.name}`}
+                    aria-label={t('novels.continueReadingWork', { work: w.name })}
+                    title={t('novels.continueReadingWork', { work: w.name })}
+                    className="flex shrink-0 items-center rounded-lg border border-vault-border bg-vault-card px-3 text-vault-accent transition-colors hover:border-vault-accent"
+                  >
+                    <Play className="size-4" />
+                  </Link>
+                )}
+              </li>
+            )
+          })}
         </ul>
       )}
 

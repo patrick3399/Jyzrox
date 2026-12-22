@@ -6,11 +6,15 @@ import { Share2, Download, ArrowLeft, ExternalLink } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { t } from '@/lib/i18n'
+import { sourceDisplayName } from '@/lib/sourceStyle'
 
-function detectSource(url: string): string {
-  if (url.includes('pixiv.net')) return 'Pixiv'
-  if (url.includes('e-hentai.org') || url.includes('exhentai.org')) return 'E-Hentai'
-  return 'Unknown'
+/** Host of a shared link, shown until the server has named the site. */
+function hostLabel(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '')
+  } catch {
+    return url
+  }
 }
 
 function extractUrl(params: URLSearchParams): string | null {
@@ -27,7 +31,29 @@ function ShareTargetContent() {
 
   const [downloading, setDownloading] = useState(false)
   const detectedUrl = extractUrl(searchParams)
-  const source = detectedUrl ? detectSource(detectedUrl) : null
+  // The server's answer for the link it was asked about; a stale or failed
+  // check leaves the host in place, and Download never waits for it.
+  const [named, setNamed] = useState<{ url: string; name: string } | null>(null)
+  const source = detectedUrl
+    ? named?.url === detectedUrl
+      ? named.name
+      : hostLabel(detectedUrl)
+    : null
+
+  useEffect(() => {
+    if (!detectedUrl) return
+    let cancelled = false
+    api.download
+      .checkUrl(detectedUrl)
+      .then((res) => {
+        if (cancelled || !res.supported || !res.source_id || res.source_id === 'gallery_dl') return
+        setNamed({ url: detectedUrl, name: sourceDisplayName(res.source_id) })
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [detectedUrl])
 
   // Auto-focus the download button when a URL is found
   useEffect(() => {

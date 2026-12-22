@@ -2,7 +2,6 @@
 
 import asyncio
 import hashlib
-import json
 from urllib.parse import urlparse
 
 import httpx
@@ -14,7 +13,7 @@ from core.rate_limit import _is_private, check_rate_limit, get_client_ip
 from plugins.builtin.ehentai._browse_common import _browse_router
 from services import cache
 from services.browser_http import browser_client
-from services.credential import get_credential
+from services.image_magic import sniff_raster_media_type
 
 _thumb_semaphore = asyncio.Semaphore(4)
 _ALLOWED_THUMB_HOSTS = {"ehgt.org", "e-hentai.org", "exhentai.org", "s.exhentai.org", "ul.ehgt.org", "hath.network"}
@@ -47,7 +46,7 @@ async def thumb_proxy(
     if cached_bytes:
         return Response(
             content=cached_bytes,
-            media_type="image/jpeg",
+            media_type=sniff_raster_media_type(cached_bytes) or "image/jpeg",
             headers={"Cache-Control": "public, max-age=604800, immutable"},  # 7d
         )
 
@@ -58,19 +57,21 @@ async def thumb_proxy(
     if not _is_private(get_client_ip(request)):
         await check_rate_limit(f"img_proxy:eh_thumb:{auth['user_id']}", max_requests=600, window=60)
 
-    cred_json = await get_credential("ehentai")
-    cookies = json.loads(cred_json) if cred_json else {}
-
     async with _thumb_semaphore:
         try:
             referer = "https://exhentai.org/" if "exhentai" in (parsed.hostname or "") else "https://e-hentai.org/"
-            async with browser_client(cookies=cookies, timeout=30) as client:
+            # No account cookies: thumbnails are public, and hath.network hosts are
+            # run by volunteers who would otherwise receive the login session.
+            async with browser_client(timeout=30) as client:
                 resp = await client.get(url, headers=browser_headers("image", site="cross-site", referer=referer))
                 resp.raise_for_status()
                 content = resp.content
-                media_type = resp.headers.get("content-type", "image/jpeg").split(";")[0]
         except httpx.HTTPError as exc:
             raise HTTPException(status_code=502, detail=f"Thumbnail fetch failed: {exc}")
+
+    media_type = sniff_raster_media_type(content)
+    if media_type is None:
+        raise HTTPException(status_code=502, detail="Upstream did not return an image")
 
     await cache.set_cdn_thumb(url_hash, content)
     return Response(

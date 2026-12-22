@@ -211,10 +211,10 @@ describe('CredentialsPage accounts', () => {
     )
 
     expect(
-      await screen.findByRole('button', { name: 'credentials.clearConfirm weibo' }),
+      await screen.findByRole('button', { name: 'credentials.clearConfirm Weibo' }),
     ).toBeInTheDocument()
     expect(
-      screen.queryByRole('button', { name: 'credentials.clearConfirm twitter' }),
+      screen.queryByRole('button', { name: 'credentials.clearConfirm Twitter' }),
     ).not.toBeInTheDocument()
   })
 
@@ -265,7 +265,7 @@ describe('CredentialsPage accounts', () => {
     it('shows the active account and the account count on each site row', async () => {
       await openSiteList()
 
-      const toggle = await screen.findByRole('button', { name: 'credentials.showAccounts twitter' })
+      const toggle = await screen.findByRole('button', { name: 'credentials.showAccounts Twitter' })
       expect(within(toggle).getByText('main')).toBeInTheDocument()
       expect(within(toggle).getByText('credentials.accountCount 2')).toBeInTheDocument()
     })
@@ -273,11 +273,11 @@ describe('CredentialsPage accounts', () => {
     it('names the site on the expanded account panel and keeps it inside that site card', async () => {
       await openSiteList()
 
-      const toggle = await screen.findByRole('button', { name: 'credentials.showAccounts twitter' })
+      const toggle = await screen.findByRole('button', { name: 'credentials.showAccounts Twitter' })
       await userEvent.click(toggle)
 
-      const panel = await screen.findByRole('region', { name: 'credentials.accountsOf twitter' })
-      expect(within(panel).getByText('credentials.accountsOf twitter')).toBeInTheDocument()
+      const panel = await screen.findByRole('region', { name: 'credentials.accountsOf Twitter' })
+      expect(within(panel).getByText('credentials.accountsOf Twitter')).toBeInTheDocument()
       expect(await within(panel).findByText('backup')).toBeInTheDocument()
       // Same card as the row that opened it, and not the neighbouring site's.
       expect(panel.closest('[data-site]')).toHaveAttribute('data-site', 'twitter')
@@ -287,16 +287,16 @@ describe('CredentialsPage accounts', () => {
     it('points the add form at the site when adding an account from its panel', async () => {
       await openSiteList()
       await userEvent.click(
-        await screen.findByRole('button', { name: 'credentials.showAccounts twitter' }),
+        await screen.findByRole('button', { name: 'credentials.showAccounts Twitter' }),
       )
 
       await userEvent.click(
-        await screen.findByRole('button', { name: 'credentials.addAccountTo twitter' }),
+        await screen.findByRole('button', { name: 'credentials.addAccountTo Twitter' }),
       )
 
       expect(screen.getByPlaceholderText('credentials.siteNamePlaceholder')).toHaveValue('twitter')
       expect(screen.getByLabelText('credentials.newAccountName')).toHaveFocus()
-      expect(screen.getByText('credentials.existingSiteHint twitter main')).toBeInTheDocument()
+      expect(screen.getByText('credentials.existingSiteHint Twitter main')).toBeInTheDocument()
     })
   })
 })
