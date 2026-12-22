@@ -11,6 +11,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
+from core import activity
 from core.auth import require_auth
 from core.config import settings
 from core.csrf import CSRFMiddleware
@@ -19,7 +20,11 @@ from core.logging_setup import configure_logging
 from core.queue import close_queue, get_all_queues, init_queue
 from core.rate_limit import RateLimitMiddleware
 from core.redis_client import close_redis, get_redis, init_redis
+from core.request_middleware import RequestContextMiddleware
 from core.version import __version__
+from routers import (
+    activity as activity_router,
+)
 from routers import (
     artists,
     auth,
@@ -95,6 +100,7 @@ async def lifespan(app: FastAPI):
     logger.info("Starting Jyzrox API rev 2.0...")
     await _verify_schema_current()
     await init_redis()
+    activity.recorder.start()
     from core.log_handler import apply_log_level_from_redis, install_log_handler
 
     install_log_handler("api", extra_loggers=["uvicorn"])
@@ -126,6 +132,8 @@ async def lifespan(app: FastAPI):
     memory_watch_task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await memory_watch_task
+    # Early, so a failure further down cannot skip writing the queued rows.
+    await activity.recorder.stop()
     await site_config_service.stop_listener()
     await close_queue()
     from services.eh_client import shutdown_shared_clients as _shutdown_eh_clients
@@ -198,6 +206,8 @@ app.add_middleware(
 )
 app.add_middleware(CSRFMiddleware)
 app.add_middleware(RateLimitMiddleware)
+# Added last, so it is outermost and also observes CSRF / rate-limit rejections.
+app.add_middleware(RequestContextMiddleware, observers=[activity.observe_http])
 
 app.include_router(auth.router, prefix="/api/auth")
 app.include_router(system.router, prefix="/api/system")
@@ -231,6 +241,7 @@ app.include_router(dedup_router.router, prefix="/api/dedup")
 app.include_router(users_router.router, prefix="/api/users")
 app.include_router(rss.router, prefix="/api/rss")
 app.include_router(logs_router.router, prefix="/api/logs")
+app.include_router(activity_router.router, prefix="/api/activity")
 app.include_router(backups.router, prefix="/api/admin/backups")
 app.include_router(gallery_dl_admin.router, prefix="/api/admin/gallery-dl")
 app.include_router(site_config_router.router, prefix="/api/admin/sites")

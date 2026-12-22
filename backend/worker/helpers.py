@@ -142,6 +142,9 @@ async def _set_job_progress(job_id: str | None, progress: dict) -> None:
                             "status": job.status,
                             "progress": progress,
                             "user_id": job.user_id,
+                            # Not a state change: a download waiting for a slot
+                            # rewrites its progress every 5 s.
+                            "progress_only": True,
                         }
                     )
                 except Exception:

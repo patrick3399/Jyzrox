@@ -174,7 +174,7 @@ CATALOG: list[ScheduledTaskDef] = [
     ScheduledTaskDef(
         task_id="log_cleanup",
         name="Log Cleanup",
-        description="Remove stale event log entries",
+        description="Prune activity rows past retention and trim the in-app log buffer",
         job_name="log_cleanup_job",
         default_cron="30 3 * * *",
         default_enabled=True,

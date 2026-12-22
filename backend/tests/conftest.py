@@ -978,6 +978,22 @@ _SQLITE_SCHEMA = [
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS audit_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER,
+        action TEXT NOT NULL,
+        resource_type TEXT,
+        resource_id TEXT,
+        details TEXT,
+        ip_address TEXT,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        request_id TEXT,
+        actor_kind TEXT NOT NULL DEFAULT 'user',
+        outcome TEXT,
+        kind TEXT NOT NULL DEFAULT 'event'
+    )
+    """,
 ]
 
 # ---------------------------------------------------------------------------
@@ -1090,6 +1106,7 @@ async def client(db_session, db_session_factory, mock_redis):
         patch("routers.auth.get_redis", return_value=mock_redis),
         patch("routers.auth.check_rate_limit", new_callable=AsyncMock),
         patch("routers.auth.async_session", db_session_factory),
+        patch("routers.activity.async_session", db_session_factory),
         patch("routers.search.async_session", db_session_factory),
         patch("routers.tag.async_session", db_session_factory),
         patch("routers.tag_list.async_session", db_session_factory),
@@ -1186,6 +1203,7 @@ async def unauthed_client(db_session, db_session_factory, mock_redis):
         patch("routers.auth.get_redis", return_value=mock_redis),
         patch("routers.auth.check_rate_limit", new_callable=AsyncMock),
         patch("routers.auth.async_session", db_session_factory),
+        patch("routers.activity.async_session", db_session_factory),
         patch("core.auth.async_session", db_session_factory),
         patch("plugins.builtin.ehentai._browse_common.async_session", db_session_factory),
         patch("plugins.builtin.ehentai._browse_search.async_session", db_session_factory),
@@ -1233,6 +1251,7 @@ async def opds_client(db_session, db_session_factory, mock_redis):
         patch("routers.auth.get_redis", return_value=mock_redis),
         patch("routers.auth.check_rate_limit", new_callable=AsyncMock),
         patch("routers.auth.async_session", db_session_factory),
+        patch("routers.activity.async_session", db_session_factory),
         patch("routers.opds.async_session", db_session_factory),
         patch("routers.opds_catalog.async_session", db_session_factory),
         patch("services.opds_feed.async_session", db_session_factory),
@@ -1273,6 +1292,7 @@ async def unauthed_opds_client(db_session, db_session_factory, mock_redis):
         patch("routers.auth.get_redis", return_value=mock_redis),
         patch("routers.auth.check_rate_limit", new_callable=AsyncMock),
         patch("routers.auth.async_session", db_session_factory),
+        patch("routers.activity.async_session", db_session_factory),
         patch("routers.opds.async_session", db_session_factory),
         patch("routers.opds_catalog.async_session", db_session_factory),
         patch("services.opds_feed.async_session", db_session_factory),
@@ -1315,6 +1335,7 @@ async def ext_client(db_session, db_session_factory, mock_redis):
         patch("routers.auth.get_redis", return_value=mock_redis),
         patch("routers.auth.check_rate_limit", new_callable=AsyncMock),
         patch("routers.auth.async_session", db_session_factory),
+        patch("routers.activity.async_session", db_session_factory),
         patch("routers.external_status.async_session", db_session_factory),
         patch("routers.external_images.async_session", db_session_factory),
         patch("routers.external_download.async_session", db_session_factory),
@@ -1375,6 +1396,7 @@ def make_client(db_session, db_session_factory, mock_redis):
             patch("routers.auth.get_redis", return_value=mock_redis),
             patch("routers.auth.check_rate_limit", new_callable=AsyncMock),
             patch("routers.auth.async_session", db_session_factory),
+            patch("routers.activity.async_session", db_session_factory),
             patch("routers.search.async_session", db_session_factory),
             patch("routers.tag.async_session", db_session_factory),
             patch("routers.tag_list.async_session", db_session_factory),
@@ -1464,6 +1486,7 @@ async def hist_client(db_session, db_session_factory, mock_redis):
         patch("routers.auth.get_redis", return_value=mock_redis),
         patch("routers.auth.check_rate_limit", new_callable=AsyncMock),
         patch("routers.auth.async_session", db_session_factory),
+        patch("routers.activity.async_session", db_session_factory),
         patch("routers.history.async_session", db_session_factory),
     ):
         transport = ASGITransport(app=_app, raise_app_exceptions=False)

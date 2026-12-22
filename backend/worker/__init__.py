@@ -17,6 +17,7 @@ from saq import CronJob
 from core.config import get_monitored_library_paths, settings
 from core.logging_setup import configure_logging
 from core.redis_client import close_redis
+from core.request_context import bind_job_request_id
 from core.scheduled_task_catalog import CATALOG
 from core.watcher import LibraryWatcher
 from services.memory_diag import read_container_oom_kills
@@ -394,6 +395,9 @@ async def startup(ctx: dict) -> None:
     from core.redis_client import get_redis, init_redis
 
     await init_redis()
+    from core.activity import recorder
+
+    recorder.start()
     r = get_redis()
     ctx["redis"] = r  # plain Redis client
     # Before anything else touches state: did the previous run get to shut down?
@@ -773,6 +777,11 @@ async def shutdown(ctx: dict) -> None:
             await log_level_task
         except asyncio.CancelledError:
             pass
+    # Before the first Redis call: on a host reboot Redis is already gone, the
+    # delete below raises, and everything after it is skipped.
+    from core.activity import recorder
+
+    await recorder.stop()
     r = ctx.get("redis")
     if r is not None:
         await r.delete("watcher:status")
@@ -889,7 +898,7 @@ async def rate_limit_schedule_job(ctx: dict) -> dict:
 
 
 async def log_cleanup_job(ctx: dict) -> dict:
-    """Trim system_logs list: remove entries older than retention_days and cap at max_entries."""
+    """Trim the system_logs list and prune activity rows past their retention."""
     from datetime import UTC, datetime, timedelta
 
     from core.redis_client import get_redis
@@ -898,7 +907,7 @@ async def log_cleanup_job(ctx: dict) -> dict:
 
     # Read settings
     max_entries_val = await r.get("setting:log_max_entries")
-    retention_days_val = await r.get("setting:log_retention_days")
+    log_retention_days_val = await r.get("setting:log_retention_days")
 
     try:
         max_entries = int(max_entries_val) if max_entries_val is not None else 10000
@@ -906,11 +915,11 @@ async def log_cleanup_job(ctx: dict) -> dict:
         max_entries = 10000
 
     try:
-        retention_days = int(retention_days_val) if retention_days_val is not None else 7
+        log_retention_days = int(log_retention_days_val) if log_retention_days_val is not None else 7
     except ValueError, TypeError:
-        retention_days = 7
+        log_retention_days = 7
 
-    cutoff = datetime.now(UTC) - timedelta(days=retention_days)
+    cutoff = datetime.now(UTC) - timedelta(days=log_retention_days)
 
     raw_list = await r.lrange("system_logs", 0, -1)
     kept = []
@@ -938,8 +947,23 @@ async def log_cleanup_job(ctx: dict) -> dict:
     # Cap to max_entries
     await r.ltrim("system_logs", 0, max_entries - 1)
 
-    logger.info("[log_cleanup_job] Removed %d stale entries, capped to %d", removed, max_entries)
-    return {"removed": removed, "max_entries": max_entries}
+    from core.activity import prune_activity
+    from services.settings_store import get_int_setting
+
+    retention_days = await get_int_setting("setting:activity_retention_days", 180)
+    activity_pruned = 0
+    if retention_days < 1:
+        logger.warning("[log_cleanup_job] activity retention of %d days is invalid, nothing pruned", retention_days)
+    else:
+        activity_pruned = await prune_activity(retention_days)
+
+    logger.info(
+        "[log_cleanup_job] Removed %d stale entries, capped to %d, pruned %d activity rows",
+        removed,
+        max_entries,
+        activity_pruned,
+    )
+    return {"removed": removed, "max_entries": max_entries, "activity_pruned": activity_pruned}
 
 
 async def disk_monitor_job(ctx: dict) -> dict:
@@ -1343,6 +1367,7 @@ def build_workers() -> tuple:
         concurrency=concurrency[QUEUE_INTERACTIVE],
         startup=startup,
         shutdown=shutdown,
+        before_process=bind_job_request_id,
         after_process=after_process_hook,
     )
 
@@ -1360,6 +1385,7 @@ def build_workers() -> tuple:
         ],
         concurrency=concurrency[QUEUE_INGEST],
         startup=_ingest_startup,
+        before_process=bind_job_request_id,
         after_process=after_process_hook,
     )
 
@@ -1368,6 +1394,7 @@ def build_workers() -> tuple:
         functions=[cover_thumbnail_job],
         concurrency=concurrency[QUEUE_COVER],
         startup=_cover_startup,
+        before_process=bind_job_request_id,
         after_process=after_process_hook,
     )
 
@@ -1379,6 +1406,7 @@ def build_workers() -> tuple:
         ],
         concurrency=concurrency[QUEUE_RENDER],
         startup=_render_startup,
+        before_process=bind_job_request_id,
         after_process=after_process_hook,
     )
 

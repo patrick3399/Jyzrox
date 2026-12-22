@@ -8,6 +8,7 @@ from saq import Queue
 
 from core.config import settings
 from core.queue_config import ALL_QUEUES, JOB_QUEUE_ROUTING, QUEUE_INTERACTIVE
+from core.request_context import current_request_id
 
 logger = logging.getLogger(__name__)
 
@@ -105,4 +106,7 @@ async def _enqueue_routed(
         enqueue_kwargs["ttl"] = _ttl
     if kwargs:
         enqueue_kwargs["kwargs"] = kwargs
+    rid = current_request_id()
+    if rid:
+        enqueue_kwargs["meta"] = {"request_id": rid}
     return await q.enqueue(job_name, **enqueue_kwargs)
