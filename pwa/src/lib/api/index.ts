@@ -31,6 +31,7 @@ import { subscriptions, subscriptionGroups } from './subscriptions'
 import { dedup } from './dedup'
 import { users } from './users'
 import { logs, galleryDl } from './logs'
+import { activity } from './activity'
 import { adminSites, adminQueue, adminPersonas } from './admin'
 import { search } from './search'
 import { saucenao } from './saucenao'
@@ -64,6 +65,7 @@ export const api = {
   dedup,
   users,
   logs,
+  activity,
   adminSites,
   adminPersonas,
   galleryDl,
