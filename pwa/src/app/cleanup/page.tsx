@@ -26,7 +26,6 @@ function CleanupPageInner() {
   const { data: profile, isLoading } = useProfile()
   const allowed = hasRole(profile?.role, 'member')
   const [minScore, setMinScore] = useStoredState(loadMinScore, DEFAULT_MIN_SCORE)
-  const [galleryPage, setGalleryPage] = useState(0)
   const [opened, setOpened] = useState<CleanupGallery | null>(null)
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
 
@@ -34,17 +33,27 @@ function CleanupPageInner() {
     if (!isLoading && profile && !allowed) router.replace('/forbidden')
   }, [isLoading, profile, allowed, router])
 
-  const changeMinScore = useCallback(
-    (value: number) => {
-      saveMinScore(value)
-      setMinScore(value)
-      setGalleryPage(0)
-    },
-    [setMinScore],
-  )
-
   const tab: Tab = searchParams.get('tab') === 'hidden' ? 'hidden' : 'suggestions'
   const galleryId = Number(searchParams.get('gallery')) || 0
+  // In the URL, so coming back from a gallery lands on the same page of the list.
+  const listPage = Math.max(0, Math.trunc(Number(searchParams.get('page')) || 1) - 1)
+
+  const changeListPage = useCallback(
+    (next: number) => {
+      const params = new URLSearchParams()
+      if (tab === 'hidden') params.set('tab', 'hidden')
+      if (next > 0) params.set('page', String(next + 1))
+      const query = params.toString()
+      router.replace(query ? `/cleanup?${query}` : '/cleanup', { scroll: false })
+    },
+    [router, tab],
+  )
+
+  const changeMinScore = (value: number) => {
+    saveMinScore(value)
+    setMinScore(value)
+    if (galleryId === 0 && listPage > 0) changeListPage(0)
+  }
 
   const selectTab = (next: Tab) => {
     router.replace(next === 'hidden' ? '/cleanup?tab=hidden' : '/cleanup', { scroll: false })
@@ -103,13 +112,13 @@ function CleanupPageInner() {
           </div>
           <div id="cleanup-panel" role="tabpanel" aria-labelledby={`cleanup-tab-${tab}`}>
             {tab === 'hidden' ? (
-              <HiddenPanel minScore={minScore} />
+              <HiddenPanel minScore={minScore} page={listPage} onPageChange={changeListPage} />
             ) : (
               <SuggestionsPanel
                 minScore={minScore}
                 onMinScoreChange={changeMinScore}
-                page={galleryPage}
-                onPageChange={setGalleryPage}
+                page={listPage}
+                onPageChange={changeListPage}
                 onOpen={(gallery) => {
                   setOpened(gallery)
                   router.push(`/cleanup?gallery=${gallery.gallery_id}`)

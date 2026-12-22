@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import Link from 'next/link'
 import useSWR from 'swr'
 import { toast } from 'sonner'
 import { Trash2 } from 'lucide-react'
@@ -9,6 +10,7 @@ import { LoadingSpinner } from '@/components/LoadingSpinner'
 import { Pagination } from '@/components/Pagination'
 import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api'
+import { galleryHref } from '@/lib/galleryRoutes'
 import { formatBytes, t } from '@/lib/i18n'
 import { sourceDisplayName } from '@/lib/sourceStyle'
 import type { CleanupHiddenGallery } from '@/lib/types'
@@ -35,8 +37,13 @@ async function collectAll(): Promise<PurgeTargets> {
   return { asOf, galleries: [...galleries.values()] }
 }
 
-export function HiddenPanel({ minScore }: { minScore: number }) {
-  const [page, setPage] = useState(0)
+interface HiddenPanelProps {
+  minScore: number
+  page: number
+  onPageChange: (page: number) => void
+}
+
+export function HiddenPanel({ minScore, page, onPageChange }: HiddenPanelProps) {
   const [targets, setTargets] = useState<PurgeTargets | null>(null)
   const [collecting, setCollecting] = useState(false)
   const { data: summary } = useSWR(['cleanup/summary', minScore], ([, score]) =>
@@ -47,8 +54,8 @@ export function HiddenPanel({ minScore }: { minScore: number }) {
   )
 
   useEffect(() => {
-    if (data && page > 0 && data.items.length === 0) setPage(page - 1)
-  }, [data, page])
+    if (data && page > 0 && data.items.length === 0) onPageChange(page - 1)
+  }, [data, page, onPageChange])
 
   const deleteAll = async () => {
     setCollecting(true)
@@ -98,8 +105,12 @@ export function HiddenPanel({ minScore }: { minScore: number }) {
               const title = gallery.title || gallery.source_id
               return (
                 <li key={gallery.gallery_id} className="flex items-center gap-3 px-4 py-2">
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium text-vault-text">
+                  <Link
+                    href={galleryHref(gallery.source, gallery.source_id)}
+                    aria-label={t('cleanup.viewGalleryLabel', { title })}
+                    className="group flex min-h-11 min-w-0 flex-1 flex-col justify-center rounded focus-visible:outline-2 focus-visible:outline-vault-accent"
+                  >
+                    <span className="block truncate text-sm font-medium text-vault-text group-hover:underline">
                       {title}
                     </span>
                     <span className="block text-xs text-vault-text-muted">
@@ -109,7 +120,7 @@ export function HiddenPanel({ minScore }: { minScore: number }) {
                         formatBytes(gallery.reclaimable_bytes),
                       ].join(' · ')}
                     </span>
-                  </span>
+                  </Link>
                   <Button
                     variant="ghost"
                     className="min-h-11 shrink-0 text-red-400 hover:text-red-300"
@@ -122,7 +133,7 @@ export function HiddenPanel({ minScore }: { minScore: number }) {
               )
             })}
           </ul>
-          <Pagination page={page} total={data.total} pageSize={PAGE_SIZE} onChange={setPage} />
+          <Pagination page={page} total={data.total} pageSize={PAGE_SIZE} onChange={onPageChange} />
         </>
       )}
 

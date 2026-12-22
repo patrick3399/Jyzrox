@@ -2760,6 +2760,7 @@ const zhTW: Record<string, string> = {
   'cleanup.untitledGallery': '圖庫 #{id}',
   'cleanup.galleryDone': '這個圖庫沒有要處理的圖片了。',
   'cleanup.backToList': '回到清單',
+  'cleanup.viewGalleryLabel': '查看圖庫「{title}」',
   'cleanup.tileHint': '預設全部隱藏，點一下圖片可改為保留。',
   'cleanup.willHide': '隱藏',
   'cleanup.willKeep': '保留',

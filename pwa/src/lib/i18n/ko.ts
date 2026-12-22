@@ -2805,6 +2805,7 @@ const ko: Record<string, string> = {
   'cleanup.untitledGallery': '갤러리 #{id}',
   'cleanup.galleryDone': '이 갤러리에는 확인할 이미지가 더 없습니다.',
   'cleanup.backToList': '목록으로',
+  'cleanup.viewGalleryLabel': '갤러리 보기: {title}',
   'cleanup.tileHint': '처음에는 모두 숨김 대상입니다. 남길 이미지를 누르세요.',
   'cleanup.willHide': '숨김',
   'cleanup.willKeep': '유지',

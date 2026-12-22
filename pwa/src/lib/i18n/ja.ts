@@ -2835,6 +2835,7 @@ const ja: Record<string, string> = {
   'cleanup.untitledGallery': 'ギャラリー #{id}',
   'cleanup.galleryDone': 'このギャラリーに確認する画像はもうありません。',
   'cleanup.backToList': '一覧に戻る',
+  'cleanup.viewGalleryLabel': '「{title}」のギャラリーを表示',
   'cleanup.tileHint': '最初はすべて非表示の対象です。残す画像をタップしてください。',
   'cleanup.willHide': '非表示',
   'cleanup.willKeep': '残す',

@@ -269,7 +269,7 @@ async def load_editable_gallery(db: AsyncSession, gallery_id: int, auth: dict) -
 
 
 async def suggested_images(db: AsyncSession, auth: dict, gallery_id: int, min_score: float, *, limit: int) -> dict:
-    await load_editable_gallery(db, gallery_id, auth)
+    gallery = await load_editable_gallery(db, gallery_id, auth)
     total = (
         await db.execute(_proposed(select(func.count()), auth, min_score).where(Image.gallery_id == gallery_id))
     ).scalar_one()
@@ -301,7 +301,11 @@ async def suggested_images(db: AsyncSession, auth: dict, gallery_id: int, min_sc
                 "file_path": image_file_url(blob, image.external_path),
             }
         )
-    return {"total": total, "items": items}
+    return {
+        "gallery": {"source": gallery.source, "source_id": gallery.source_id, "title": gallery.title},
+        "total": total,
+        "items": items,
+    }
 
 
 async def decide(db: AsyncSession, auth: dict, gallery_id: int, hide_ids: list[int], keep_ids: list[int]) -> dict:

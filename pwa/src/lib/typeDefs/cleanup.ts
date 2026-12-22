@@ -35,6 +35,7 @@ export interface CleanupImage {
 }
 
 export interface CleanupImageList {
+  gallery: Pick<CleanupGallery, 'source' | 'source_id' | 'title'>
   total: number
   items: CleanupImage[]
 }

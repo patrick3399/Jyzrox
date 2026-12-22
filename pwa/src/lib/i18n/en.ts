@@ -2847,6 +2847,7 @@ const en: Record<string, string> = {
   'cleanup.untitledGallery': 'Gallery #{id}',
   'cleanup.galleryDone': 'Nothing left to review in this gallery.',
   'cleanup.backToList': 'Back to the list',
+  'cleanup.viewGalleryLabel': 'View Gallery {title}',
   'cleanup.tileHint': 'Every image starts as "hide". Tap an image to keep it.',
   'cleanup.willHide': 'Hide',
   'cleanup.willKeep': 'Keep',

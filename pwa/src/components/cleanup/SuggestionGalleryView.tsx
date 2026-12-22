@@ -1,14 +1,17 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import useSWR from 'swr'
 import { toast } from 'sonner'
 import { BackButton } from '@/components/BackButton'
 import { LoadingSpinner } from '@/components/LoadingSpinner'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { api } from '@/lib/api'
 import { invalidateAfterCleanup } from '@/lib/cleanupCache'
+import { loadKept, saveKept } from '@/lib/cleanupKept'
+import { galleryHref } from '@/lib/galleryRoutes'
 import { t } from '@/lib/i18n'
 import { smartBack } from '@/lib/navBack'
 import type { CleanupDecideResult, CleanupGallery, CleanupImage } from '@/lib/types'
@@ -35,7 +38,7 @@ export function SuggestionGalleryView({
 }: SuggestionGalleryViewProps) {
   const router = useRouter()
   // The choice is stored as exceptions, so every proposal starts selected for hiding.
-  const [kept, setKept] = useState<ReadonlySet<number>>(() => new Set())
+  const [kept, setKept] = useState<ReadonlySet<number>>(() => loadKept(galleryId))
   const [busy, setBusy] = useState(false)
   const busyRef = useRef(false)
   const mounted = useRef(false)
@@ -48,6 +51,8 @@ export function SuggestionGalleryView({
     }
   }, [])
 
+  useEffect(() => saveKept(galleryId, kept), [galleryId, kept])
+
   // No focus revalidation: the grid must not change under the user's finger.
   const { data, error, isValidating, mutate } = useSWR(
     ['cleanup/images', galleryId, minScore],
@@ -55,6 +60,7 @@ export function SuggestionGalleryView({
     { revalidateOnFocus: false, revalidateOnReconnect: false },
   )
   const items = data?.items ?? []
+  const info = data?.gallery ?? gallery
   const keepIds = items.filter((image) => kept.has(image.image_id)).map((image) => image.image_id)
   const hideIds = items.filter((image) => !kept.has(image.image_id)).map((image) => image.image_id)
 
@@ -104,6 +110,7 @@ export function SuggestionGalleryView({
       // Drop the decided tiles at once, so a failed reload cannot offer them again.
       await mutate(
         {
+          ...data,
           total: Math.max(0, data.total - sent.size),
           items: items.filter((image) => !sent.has(image.image_id)),
         },
@@ -126,13 +133,21 @@ export function SuggestionGalleryView({
   return (
     <div className="space-y-3">
       <BackButton fallback="/cleanup" />
-      <div>
-        <h2 className="truncate text-base font-semibold text-vault-text">
-          {gallery
-            ? gallery.title || gallery.source_id
-            : t('cleanup.untitledGallery', { id: galleryId })}
-        </h2>
-        <p className="text-xs text-vault-text-muted">{t('cleanup.tileHint')}</p>
+      <div className="flex items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate text-base font-semibold text-vault-text">
+            {info ? info.title || info.source_id : t('cleanup.untitledGallery', { id: galleryId })}
+          </h2>
+          <p className="text-xs text-vault-text-muted">{t('cleanup.tileHint')}</p>
+        </div>
+        {info && (
+          <Link
+            href={galleryHref(info.source, info.source_id)}
+            className={buttonVariants({ className: 'min-h-11 shrink-0' })}
+          >
+            {t('reader.viewGallery')}
+          </Link>
+        )}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SensitivitySwitch value={minScore} onChange={onMinScoreChange} disabled={busy} />

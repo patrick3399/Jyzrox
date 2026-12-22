@@ -3,12 +3,13 @@
 import { useEffect } from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, Images } from 'lucide-react'
 import { EmptyState } from '@/components/EmptyState'
 import { LoadingSpinner } from '@/components/LoadingSpinner'
 import { Pagination } from '@/components/Pagination'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { api } from '@/lib/api'
+import { galleryHref } from '@/lib/galleryRoutes'
 import { t } from '@/lib/i18n'
 import { sourceDisplayName } from '@/lib/sourceStyle'
 import type { CleanupGallery } from '@/lib/types'
@@ -81,11 +82,11 @@ export function SuggestionsPanel({
         <>
           <ul className="divide-y divide-vault-border overflow-hidden rounded-xl border border-vault-border bg-vault-card">
             {data.items.map((gallery) => (
-              <li key={gallery.gallery_id}>
+              <li key={gallery.gallery_id} className="flex items-stretch">
                 <button
                   type="button"
                   onClick={() => onOpen(gallery)}
-                  className="flex min-h-14 w-full items-center gap-3 px-4 py-2 text-left hover:bg-vault-card-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-vault-accent"
+                  className="flex min-h-14 min-w-0 flex-1 items-center gap-3 px-4 py-2 text-left hover:bg-vault-card-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-vault-accent"
                 >
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium text-vault-text">
@@ -100,6 +101,16 @@ export function SuggestionsPanel({
                   </span>
                   <ChevronRight size={18} aria-hidden className="shrink-0 text-vault-text-muted" />
                 </button>
+                <Link
+                  href={galleryHref(gallery.source, gallery.source_id)}
+                  aria-label={t('cleanup.viewGalleryLabel', {
+                    title: gallery.title || gallery.source_id,
+                  })}
+                  title={t('reader.viewGallery')}
+                  className="flex w-12 shrink-0 items-center justify-center border-l border-vault-border text-vault-text-muted hover:bg-vault-card-hover hover:text-vault-text focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-vault-accent"
+                >
+                  <Images size={18} aria-hidden />
+                </Link>
               </li>
             ))}
           </ul>

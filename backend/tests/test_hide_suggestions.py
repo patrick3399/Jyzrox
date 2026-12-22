@@ -374,10 +374,13 @@ async def test_summary_and_galleries_count_editable_galleries_only(suggested, ma
 async def test_gallery_images_order_by_score_and_hide_existence(suggested, make_client):
     async with make_client(user_id=2) as ac:
         mine = (await ac.get(f"/api/cleanup/galleries/{MINE}/images?min_score=0.5&limit=2")).json()
+        galleries = (await ac.get("/api/cleanup/galleries")).json()
         statuses = {
             gid: (await ac.get(f"/api/cleanup/galleries/{gid}/images")).status_code
             for gid in (*HIDDEN_FROM_MEMBER, 999)
         }
+    listed = next(g for g in galleries["items"] if g["gallery_id"] == MINE)
+    assert mine["gallery"] == {key: listed[key] for key in ("source", "source_id", "title")}
     assert mine["total"] == 3
     assert [(i["image_id"], i["score"]) for i in mine["items"]] == [(102, 0.99), (101, 0.9)]
     assert mine["items"][0]["width"] == 10

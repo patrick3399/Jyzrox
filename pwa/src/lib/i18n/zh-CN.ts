@@ -2756,6 +2756,7 @@ const zhCN: Record<string, string> = {
   'cleanup.untitledGallery': '图库 #{id}',
   'cleanup.galleryDone': '这个图库没有要处理的图片了。',
   'cleanup.backToList': '返回列表',
+  'cleanup.viewGalleryLabel': '查看图库「{title}」',
   'cleanup.tileHint': '默认全部隐藏，点一下图片可改为保留。',
   'cleanup.willHide': '隐藏',
   'cleanup.willKeep': '保留',

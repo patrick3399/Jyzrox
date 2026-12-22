@@ -35,6 +35,9 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 const { toast } = await import('sonner')
 
+const gallery = { source: 'twitter', source_id: 'user:a/b', title: 'Gallery 7' }
+const galleryUrl = '/library/twitter/user%3Aa%2Fb'
+
 const image = (id: number) => ({
   image_id: id,
   page_num: id,
@@ -74,6 +77,7 @@ const tile = (page: number) => screen.getByRole('button', { name: `Image ${page}
 beforeEach(() => {
   vi.resetAllMocks()
   localStorage.clear()
+  sessionStorage.clear()
   query = ''
   role = 'member'
   window.scrollTo = vi.fn()
@@ -94,6 +98,7 @@ describe('clean-up page: suggestions', () => {
   beforeEach(() => {
     query = 'gallery=7'
     vi.mocked(api.cleanup.images).mockResolvedValue({
+      gallery,
       total: 3,
       items: [image(1), image(2), image(3)],
     })
@@ -184,9 +189,9 @@ describe('clean-up page: suggestions', () => {
     vi.spyOn(window.history, 'length', 'get').mockReturnValue(2)
     vi.mocked(api.cleanup.images)
       .mockReset()
-      .mockResolvedValueOnce({ total: 3, items: [image(1), image(2)] })
-      .mockResolvedValueOnce({ total: 1, items: [image(3)] })
-      .mockResolvedValue({ total: 0, items: [] })
+      .mockResolvedValueOnce({ gallery, total: 3, items: [image(1), image(2)] })
+      .mockResolvedValueOnce({ gallery, total: 1, items: [image(3)] })
+      .mockResolvedValue({ gallery, total: 0, items: [] })
     vi.mocked(api.cleanup.decide)
       .mockResolvedValueOnce({ hidden_ids: [1, 2], kept_ids: [], remaining_pages: 1 })
       .mockResolvedValueOnce({ hidden_ids: [3], kept_ids: [], remaining_pages: 0 })
@@ -214,6 +219,51 @@ describe('clean-up page: suggestions', () => {
     query = ''
     renderPage()
     expect(await screen.findByText(/API token of type "suggestions"/)).toBeInTheDocument()
+  })
+
+  it('links to the gallery when only the id in the URL is known', async () => {
+    renderPage()
+    expect(await screen.findByRole('link', { name: /^view gallery$/i })).toHaveAttribute(
+      'href',
+      galleryUrl,
+    )
+    expect(screen.getByRole('heading', { name: 'Gallery 7' })).toBeInTheDocument()
+  })
+
+  it('keeps unsent choices when the user looks at the gallery and comes back', async () => {
+    const first = renderPage()
+    await decideButton(3, 0)
+    fireEvent.click(tile(2))
+    first.unmount()
+    renderPage()
+    await decideButton(2, 1)
+    expect(tile(2)).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('links every listed gallery without opening its suggestions', async () => {
+    query = ''
+    vi.mocked(api.cleanup.galleries).mockResolvedValue({
+      total: 1,
+      items: [{ ...gallery, gallery_id: 7, count: 3 }],
+    })
+    renderPage()
+    expect(await screen.findByRole('link', { name: 'View Gallery Gallery 7' })).toHaveAttribute(
+      'href',
+      galleryUrl,
+    )
+  })
+
+  it('restores the list page from the URL', async () => {
+    query = 'page=3'
+    vi.mocked(api.cleanup.galleries).mockResolvedValue({
+      total: 150,
+      items: [{ ...gallery, gallery_id: 7, count: 3 }],
+    })
+    renderPage()
+    await screen.findByRole('link', { name: 'View Gallery Gallery 7' })
+    expect(api.cleanup.galleries).toHaveBeenCalledWith({ min_score: 0.9, offset: 100, limit: 50 })
+    fireEvent.click(screen.getByRole('button', { name: 'Wide' }))
+    expect(router.replace).toHaveBeenCalledWith('/cleanup', { scroll: false })
   })
 
   it('is not available to viewers and fetches nothing', async () => {
@@ -257,6 +307,14 @@ describe('clean-up page: hidden images', () => {
     )
     expect(within(dialog).getByRole('alert')).toHaveTextContent('Gallery 2: locked')
     expect(within(dialog).getByText('Deleted 4 image(s), freed 2 KiB.')).toBeInTheDocument()
+  })
+
+  it('links every gallery to its page', async () => {
+    renderPage()
+    expect(await screen.findByRole('link', { name: 'View Gallery Gallery 2' })).toHaveAttribute(
+      'href',
+      '/library/twitter/s2',
+    )
   })
 
   it('stops before the next gallery', async () => {
