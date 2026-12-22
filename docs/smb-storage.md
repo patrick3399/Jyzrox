@@ -19,7 +19,7 @@ Container /mnt/nas-share    ← Jyzrox reads from here
        │
        │  library_base_path = "/mnt"
        ▼
-Jyzrox UI → Settings → Library Path → /mnt/nas-share
+Jyzrox UI → Import → External Folders → /mnt/nas-share
 ```
 
 This mount is currently unused by the default deployment. Add it only to the services that need it (normally `api` and `worker`; add `nginx` for direct external-media serving).
@@ -181,7 +181,7 @@ Restart services:
 docker compose up -d
 ```
 
-Then in the Jyzrox UI: **Settings → Library → Add Path** → enter the container path, for example `/mnt/nas`.
+Then in the Jyzrox UI: **Import → External Folders → Add Library** → choose the container path, for example `/mnt/nas`.
 
 ### Step 7: Verify disconnection recovery
 
